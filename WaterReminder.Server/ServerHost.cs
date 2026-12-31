@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Http.Features;
 using WaterReminder;
 using WaterReminder.Services;
 
@@ -60,6 +61,15 @@ public static class ServerHost
         if (accounts.StartupWarning is { } warning)
             app.Logger.LogError("{Warning}", warning);
 
+        // A Bearer header alone is not an identity. Invalid credentials must share
+        // the anonymous IP bucket and must never allocate a limiter per string.
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api") &&
+                accounts.Authenticate(context.Request) is { } caller)
+                context.Items[CallerKey] = caller;
+            await next();
+        });
         app.UseRateLimiter();
 
         app.Use(async (context, next) =>
@@ -70,16 +80,13 @@ public static class ServerHost
                 return;
             }
 
-            var accounts = context.RequestServices.GetRequiredService<FamilyAccounts>();
-            var caller = accounts.Authenticate(context.Request);
-            if (caller is null || accounts.Find(caller.Value) is not { } current)
+            if (context.Items[CallerKey] is not Guid caller || accounts.Find(caller) is not { } current)
             {
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 await context.Response.WriteAsJsonAsync(new { error = "unauthorized" });
                 return;
             }
 
-            context.Items[CallerKey] = caller.Value;
             context.Items[EngineKey] = current;
             context.Response.Headers.CacheControl = "no-store";
             try { await next(); }
@@ -168,14 +175,20 @@ public static class ServerHost
         app.MapPost("/api/drinks", async (HttpRequest request) =>
         {
             var e = CurrentEngine(request.HttpContext);
-            DrinkRequest? body = null;
-            if (request.ContentLength is not 0)
+            // An intentionally empty request means "one cup". Invalid JSON must
+            // never be treated as an empty request and accidentally write a drink.
+            var body = new DrinkRequest();
+            if (request.ContentLength != 0 &&
+                request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody != false)
             {
-                try { body = await request.ReadFromJsonAsync<DrinkRequest>(); }
-                catch { body = null; }
+                try { body = await request.ReadFromJsonAsync<DrinkRequest>(request.HttpContext.RequestAborted); }
+                catch (Exception error) when (error is JsonException or InvalidOperationException or BadHttpRequestException)
+                { return Results.BadRequest(new { error = "饮水记录格式无法识别。" }); }
             }
+            if (body is null || body.AmountMl is <= 0 or > 5000 || body.Source?.Length > 64)
+                return Results.BadRequest(new { error = "请提供有效的饮水记录，单次水量应为 1–5000 ml。" });
 
-            var recorded = e.LogDrink(body?.AmountMl, body?.Source ?? "desktop");
+            var recorded = e.LogDrink(body.AmountMl, body.Source ?? "desktop");
             var status = e.Status();
             return Results.Ok(new DrinkResponse
             {
@@ -275,11 +288,12 @@ public static class ServerHost
         app.MapPut("/api/records/total", async (HttpRequest request) =>
         {
             var e = CurrentEngine(request.HttpContext);
-            SetTotalRequest? body = null;
-            try { body = await request.ReadFromJsonAsync<SetTotalRequest>(); }
-            catch { body = null; }
+            SetTotalRequest? body;
+            try { body = await request.ReadFromJsonAsync<SetTotalRequest>(request.HttpContext.RequestAborted); }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or BadHttpRequestException)
+            { body = null; }
             if (body is null)
-                return Results.BadRequest(new { error = "设置内容无法识别。" });
+                return Results.BadRequest(new { error = "请提供今日饮水总量 totalMl。" });
             return e.TrySetTodayTotal(body.TotalMl, out var result, out var error)
                 ? Results.Ok(result)
                 : Results.BadRequest(new { error });
@@ -324,7 +338,7 @@ public static class ServerHost
         return app;
     }
 
-    private static Guid Caller(HttpContext context) => (Guid)context.Items[CallerKey]!;
+    internal static Guid Caller(HttpContext context) => (Guid)context.Items[CallerKey]!;
 
     private static bool TryReadFamilySettings(string body, out FamilySettingsUpdate? update, out string? error)
     {
@@ -360,15 +374,7 @@ public static class ServerHost
 
     private static string RateLimitKey(HttpContext context)
     {
-        var header = context.Request.Headers.Authorization.ToString();
-        const string prefix = "Bearer ";
-        if (header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-        {
-            var token = header[prefix.Length..].Trim();
-            if (token.Length > 0)
-                return "user:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
-        }
-
+        if (context.Items[CallerKey] is Guid caller) return "user:" + caller.ToString("N");
         return "ip:" + (context.Connection.RemoteIpAddress?.ToString() ?? "unknown");
     }
 

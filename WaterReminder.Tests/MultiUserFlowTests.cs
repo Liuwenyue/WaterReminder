@@ -28,6 +28,68 @@ public sealed class MultiUserFlowTests
     private static string Today => DateOnly.FromDateTime(ShanghaiClock.Now()).ToString("yyyy-MM-dd");
     private static string Yesterday => DateOnly.FromDateTime(ShanghaiClock.Now()).AddDays(-1).ToString("yyyy-MM-dd");
 
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("""{"amountMl":"oops"}""")]
+    [InlineData("""{"amountMl":0}""")]
+    [InlineData("""{"amountMl":-40}""")]
+    [InlineData("""{"amountMl":5001}""")]
+    [InlineData("""{"amoutMl":120}""")]
+    public async Task InvalidDrinkDoesNotWriteACup(string json)
+    {
+        using var files = new TestFiles();
+        await using var host = await Host.Start(files.Path);
+        using var response = await host.Owner.PostAsync("api/drinks", new StringContent(json, Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Empty((await Records(host.Owner, Today)).Events);
+    }
+
+    [Fact]
+    public async Task MissingTotalDoesNotResetLedger_ExplicitZeroStillWorks()
+    {
+        using var files = new TestFiles();
+        await using var host = await Host.Start(files.Path);
+        using var drink = await host.Owner.PostAsJsonAsync("api/drinks", new DrinkRequest { Source = "desktop" });
+        drink.EnsureSuccessStatusCode();
+        using var missing = await host.Owner.PutAsJsonAsync("api/records/total", new { amountMl = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Equal(300, (await Records(host.Owner, Today)).ConsumedMl);
+        using var clear = await host.Owner.PutAsJsonAsync("api/records/total", new { totalMl = 0 });
+        clear.EnsureSuccessStatusCode();
+        Assert.Equal(0, (await Records(host.Owner, Today)).ConsumedMl);
+    }
+
+    [Fact]
+    public async Task NoBodyAndEmptyObjectStillUseTheCurrentCup()
+    {
+        using var files = new TestFiles();
+        await using var host = await Host.Start(files.Path);
+        using var first = await host.Owner.PostAsync("api/drinks", null);
+        first.EnsureSuccessStatusCode();
+        using var second = await host.Owner.PostAsJsonAsync("api/drinks", new { });
+        second.EnsureSuccessStatusCode();
+        Assert.Equal(600, (await Records(host.Owner, Today)).ConsumedMl);
+    }
+
+    [Fact]
+    public async Task InvalidCredentialsShareTheAnonymousLimit_ValidAccountsStayIndependent()
+    {
+        using var files = new TestFiles();
+        await using var host = await Host.Start(files.Path);
+        using var member = host.Client((await AddMember(host.Owner, "成员甲")).AccessCode);
+        for (var i = 0; i < ServerHost.AnonymousPermitLimit; ++i)
+        {
+            using var invalid = host.Client("invalid-" + i);
+            using var response = await invalid.GetAsync("api/status");
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await host.Anonymous.GetAsync("api/status")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await host.Anonymous.GetAsync("health")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await member.GetAsync("api/status")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await host.Owner.GetAsync("api/status")).StatusCode);
+    }
+
     [Fact]
     public async Task TenStepFlow()
     {

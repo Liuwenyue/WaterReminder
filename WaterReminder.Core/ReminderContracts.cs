@@ -97,6 +97,7 @@ public sealed class ClientSettingsResponse
     public string? PauseUntil { get; set; }
 }
 
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class DrinkRequest
 {
     public int? AmountMl { get; set; }
@@ -161,6 +162,7 @@ public sealed class RecordEventResponse
 
 public sealed class SetTotalRequest
 {
+    [JsonRequired]
     public int TotalMl { get; set; }
 }
 
