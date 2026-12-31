@@ -13,6 +13,8 @@ Phone reminders go through PushWard. The server defaults to `127.0.0.1:8787`. Th
 
 ## Recent update
 
+- Malformed drinks, misspelled fields and out-of-range amounts return HTTP 400. A total update requires an explicit `totalMl`, including when setting it to zero.
+- History and sync snapshots read only the requested daily files. Invalid credentials share the anonymous IP limit. Each valid account has its own limit.
 - The WeChat mini-program has been removed; this is now a pure Windows desktop app. Family members join with a desktop access code (the admin creates one from Records → Add member); the family ledger, access codes, and PushWard reminders are unchanged.
 - API limits are per caller. A hidden floating window stops polling, and an unchanged window slows to about 30 seconds.
 
@@ -35,12 +37,12 @@ Copy stays short: title 「该喝水了」, body 「已喝 {已喝}/{目标} ml�
 
 ## Build
 
-Requires the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0).
+Use the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) for new deployments. Omitting `-p:WaterReminderFramework=net10.0` keeps the original .NET 8 target for existing development setups. The client and server can be upgraded independently.
 
 ```bash
-dotnet test ./WaterReminder.sln -c Release
-dotnet publish ./WaterReminder.Server/WaterReminder.Server.csproj -c Release -o ./publish-server
-dotnet run --project ./WaterReminder.Server -c Release -- --dry-run
+dotnet test ./WaterReminder.Tests -c Release -p:WaterReminderFramework=net10.0
+dotnet publish ./WaterReminder.Server -c Release -p:WaterReminderFramework=net10.0 -o ./publish-server
+dotnet ./publish-server/WaterReminder.Server.dll --dry-run
 ```
 
 Windows client:

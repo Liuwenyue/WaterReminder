@@ -1,5 +1,7 @@
 <Project>
   <PropertyGroup>
+    <!-- Default to the original toolchain. Opt in to .NET 10 across project references. -->
+    <WaterReminderFramework Condition="'$(WaterReminderFramework)' == ''">net8.0</WaterReminderFramework>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
 </Project>

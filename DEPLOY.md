@@ -46,11 +46,11 @@ The process listens on **TCP 8787** and defaults to **`127.0.0.1`** (`WATERREMIN
 - `GET /api/status` — today, next reminder, and a desktop alert when one is due
 - `GET /api/settings` — goal, cups, and the clock settings (no secrets)
 - `PUT /api/settings` — save those fields (including pause). The running process reloads them immediately; do not restart systemd
-- `POST /api/drinks` — log one work cup (`{"source":"desktop"}`)
+- `POST /api/drinks` — log the current cup with an empty body, `{}` or `{"source":"desktop"}`. An explicit `amountMl` must be 1–5000 and `source` may contain up to 64 characters. Invalid JSON and unknown fields return 400 without writing a record.
 - `GET /api/records` — today's events
 - `GET /api/records?date=yyyy-MM-dd` — one day (past days are read-only for the client)
 - `GET /api/history?days=30` — recent day totals
-- `PUT /api/records/total` — set today's total (`{"totalMl":1200}`); a lower total is an `adjust` event, the same total changes nothing
+- `PUT /api/records/total` — set today's total with `{"totalMl":1200}`. The field is required. A lower total adds an `adjust` event and the same total changes nothing. Use `{"totalMl":0}` for an explicit reset.
 - `PUT /api/records/{id}` — edit one event's amount
 - `DELETE /api/records/{id}` — delete one event
 - `DELETE /api/records` — clear today
@@ -71,12 +71,24 @@ The process listens on **TCP 8787** and defaults to **`127.0.0.1`** (`WATERREMIN
 
 ## Build
 
-Install the ASP.NET Core 8 runtime (framework-dependent; lighter than a self-contained publish on a 1 GB VM):
+For an existing single-file Linux x64 installation, build from the repository root with the .NET 10 SDK. Use `linux-arm64` on ARM64 hosts. A self-contained deployment ships its runtime, so republish when a new runtime patch is released.
+
+```bash
+dotnet test WaterReminder.Tests -c Release -p:WaterReminderFramework=net10.0
+dotnet publish WaterReminder.Server -c Release -p:WaterReminderFramework=net10.0 \
+  -r linux-x64 --self-contained true -p:PublishSingleFile=true \
+  -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false \
+  -o ./publish-server
+```
+
+Check the active systemd unit before upgrading. A single-file unit runs `/opt/waterreminder/WaterReminder.Server` directly. Keep the existing environment file, data directory, port and service account. Back up the current application, unit, secrets and complete ledger to a root-only directory before switching. Keep the executable and its parent root-owned, with write access limited to root. Test against an isolated copy with outbound traffic blocked to avoid duplicate phone reminders. On rollback, restore the old executable first and retain the live ledger.
+
+The sample unit in this repository uses a framework-dependent DLL. For that layout, install the corresponding ASP.NET Core runtime on the server. Build the application with the SDK on a build machine.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y aspnetcore-runtime-8.0
-dotnet publish WaterReminder.Server/WaterReminder.Server.csproj -c Release -o /opt/waterreminder
+sudo apt-get install -y aspnetcore-runtime-10.0
+dotnet publish WaterReminder.Server/WaterReminder.Server.csproj -c Release -p:WaterReminderFramework=net10.0 -o /opt/waterreminder
 sudo useradd --system --home /var/lib/waterreminder --shell /usr/sbin/nologin waterreminder || true
 sudo mkdir -p /var/lib/waterreminder /etc/waterreminder
 sudo cp deploy/waterreminder.env.example /etc/waterreminder/waterreminder.env

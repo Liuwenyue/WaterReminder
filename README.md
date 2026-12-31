@@ -13,6 +13,8 @@
 
 ## 最近更新
 
+- 记一杯时，格式错误、字段拼错或水量越界的请求会返回 400。调整总量时必须明确提供 `totalMl`，仍可主动设为 0。
+- 查历史和同步快照只打开所选日期内的逐日账本。无效访问码按来源 IP 共用匿名限额，有效账号各自计数。
 - 微信小程序已移除，项目改为纯 Windows 桌面版；家人加入改走桌面访问码（管理员在「记录 → 添加成员」生成），原有家庭账本、访问码和 PushWard 推送全部保留。
 - 接口限流按访问者分开。悬浮窗隐藏后不再轮询，数字没变化时大约 30 秒询问一次。
 
@@ -35,12 +37,12 @@
 
 ## 从源码构建
 
-需要 [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)。
+新部署建议用 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。为兼容原有开发环境，不传 `-p:WaterReminderFramework=net10.0` 时仍以 .NET 8 为目标。客户端与服务器可独立升级。
 
 ```bash
-dotnet test ./WaterReminder.sln -c Release
-dotnet publish ./WaterReminder.Server/WaterReminder.Server.csproj -c Release -o ./publish-server
-dotnet run --project ./WaterReminder.Server -c Release -- --dry-run
+dotnet test ./WaterReminder.Tests -c Release -p:WaterReminderFramework=net10.0
+dotnet publish ./WaterReminder.Server -c Release -p:WaterReminderFramework=net10.0 -o ./publish-server
+dotnet ./publish-server/WaterReminder.Server.dll --dry-run
 ```
 
 Windows 客户端：
