@@ -14,7 +14,8 @@ public sealed partial class ReminderEngine
             var now = RefreshLocked();
             var today = DateOnly.FromDateTime(now);
             var count = Math.Clamp(days <= 0 ? 30 : days, 1, 366);
-            var stored = _storage.ListDailyRecords().ToDictionary(day => day.Date);
+            var stored = _storage.ListDailyRecords(today.AddDays(1 - count), today.AddDays(-1))
+                .ToDictionary(day => day.Date);
             var snapshot = new SyncSnapshotResponse { MemberId = memberId, MemberName = memberName, Status = BuildStatusLocked(now) };
             for (var offset = 0; offset < count; offset++)
             {

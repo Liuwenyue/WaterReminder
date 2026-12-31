@@ -89,14 +89,23 @@ public sealed class StorageService
 
     /// <summary>Every saved day, oldest first. Missing days are omitted.</summary>
     public IReadOnlyList<DailyRecord> ListDailyRecords()
+        => ListDailyRecords(DateOnly.MinValue, DateOnly.MaxValue);
+
+    /// <summary>Filter names before opening files. A damaged day outside the window
+    /// should not block a short history query. Both bounds are inclusive.</summary>
+    internal IReadOnlyList<DailyRecord> ListDailyRecords(DateOnly from, DateOnly through)
     {
+        if (from > through) return [];
+        bool InRange(string name) => DateOnly.TryParseExact(name, "yyyy-MM-dd",
+            CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) && date >= from && date <= through;
+
         EnsureMigrated();
         var records = new Dictionary<string, DailyRecord>(StringComparer.Ordinal);
         if (Directory.Exists(RecordsDirectory))
             foreach (var path in Directory.EnumerateFiles(RecordsDirectory, "*.json"))
             {
                 var name = Path.GetFileNameWithoutExtension(path);
-                if (!IsDayName(name)) continue;
+                if (!InRange(name)) continue;
                 var record = ReadWithBackup<DailyRecord>(path);
                 record.Date = name;
                 records[name] = record;
@@ -106,8 +115,8 @@ public sealed class StorageService
         // deliberately not scanned here: parsing it on every list would reintroduce
         // the whole-ledger read this layout removes; LoadDailyRecord still falls back to it.
         foreach (var day in ReadLegacyDays(LegacyRecordsPath))
-            records.TryAdd(day.Date, day);
-        return records.Values.OrderBy(x => x.Date).ToList();
+            if (InRange(day.Date)) records.TryAdd(day.Date, day);
+        return records.Values.OrderBy(x => x.Date, StringComparer.Ordinal).ToList();
     }
 
     public void SaveSettings(UserSettings settings) => AtomicWrite(SettingsPath, JsonSerializer.Serialize(Normalize(settings), _options));

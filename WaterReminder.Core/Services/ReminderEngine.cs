@@ -201,27 +201,20 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         var take = Math.Clamp(days <= 0 ? 30 : days, 1, 366);
         lock (_gate)
         {
-            RefreshLocked();
-            var today = DateOnly.FromDateTime(_clock());
+            var today = DateOnly.FromDateTime(RefreshLocked());
             var from = today.AddDays(-(take - 1));
-            var daysList = _storage.ListDailyRecords()
-                .Where(r => DateOnly.TryParseExact(r.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
-                            && d >= from && d <= today)
-                .Select(r =>
+            var daysList = _storage.ListDailyRecords(from, today.AddDays(-1))
+                .Append(_progress.Today)
+                .Where(r => r.Events.Count > 0)
+                .Reverse()
+                .Select(r => new HistoryDayResponse
                 {
-                    var consumed = r.Date == _progress.Today.Date ? _progress.Today.ConsumedMl : r.ConsumedMl;
-                    var events = r.Date == _progress.Today.Date ? _progress.Today.Events : r.Events;
-                    return new HistoryDayResponse
-                    {
-                        Date = r.Date,
-                        ConsumedMl = consumed,
-                        GoalMl = (r.Date == _progress.Today.Date ? _progress.Today : r).GoalSnapshotMl ?? 0,
-                        GoalKnown = (r.Date == _progress.Today.Date ? _progress.Today : r).GoalSnapshotMl.HasValue,
-                        EventCount = events.Count,
-                    };
+                    Date = r.Date,
+                    ConsumedMl = r.ConsumedMl,
+                    GoalMl = r.GoalSnapshotMl ?? 0,
+                    GoalKnown = r.GoalSnapshotMl.HasValue,
+                    EventCount = r.Events.Count,
                 })
-                .Where(x => x.EventCount > 0)
-                .OrderByDescending(x => x.Date)
                 .ToList();
             return new HistoryResponse { Days = daysList };
         }

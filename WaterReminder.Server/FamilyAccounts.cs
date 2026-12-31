@@ -210,19 +210,21 @@ internal sealed class FamilyAccounts : IDisposable
     {
         lock (_gate)
         {
-            var today = DateOnly.ParseExact(Owner.Status().Date, "yyyy-MM-dd");
-            var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
+            var today = DateOnly.ParseExact(Owner.Status().Date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var monday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var members = Overview(Guid.Empty).Members.Where(member => !member.Archived).Select(member =>
             {
                 var engine = Find(member.Id)!;
                 var status = engine.Status();
-                var days = engine.History(7).Days.Where(day => string.CompareOrdinal(day.Date, monday.ToString("yyyy-MM-dd")) >= 0).ToList();
-                var last = engine.History(365).Days.Where(day => day.EventCount > 0).OrderByDescending(day => day.Date).FirstOrDefault();
+                // History already excludes empty days and orders most recent first.
+                var history = engine.History(365).Days;
+                var days = history.TakeWhile(day => string.CompareOrdinal(day.Date, monday) >= 0).ToList();
+                var last = history.FirstOrDefault();
                 var lastAt = last is null ? null : engine.RecordsFor(last.Date)?.Events.OrderByDescending(item => item.At).FirstOrDefault()?.At;
                 return new FamilyProgress(member, status.ConsumedMl, status.GoalMl, lastAt,
-                    days.Count(day => day.GoalMl > 0 && day.ConsumedMl >= day.GoalMl), days.Count(day => day.EventCount > 0), engine.SafePushFeedback());
+                    days.Count(day => day.GoalMl > 0 && day.ConsumedMl >= day.GoalMl), days.Count, engine.SafePushFeedback());
             }).ToList();
-            return new(monday.ToString("yyyy-MM-dd"), members);
+            return new(monday, members);
         }
     }
 

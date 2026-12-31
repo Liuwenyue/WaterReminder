@@ -163,6 +163,34 @@ public sealed class FamilySyncTests
     }
 
     [Fact]
+    public void HistoryAndSnapshotOnlyOpenTheRequestedDays()
+    {
+        using var files = new TestFiles();
+        var now = ShanghaiClock.Now().Date.AddHours(10);
+        string Key(int offset) => now.AddDays(offset).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var storage = new StorageService(files.Path);
+        storage.SaveDailyRecord(new DailyRecord { Date = Key(-6), Events = [new WaterEvent { AmountMl = 200 }] });
+        var older = Path.Combine(files.Path, "records", Key(-7) + ".json");
+        File.WriteAllText(older, "{");
+        File.WriteAllText(Path.Combine(files.Path, "records", Key(1) + ".json"), "{");
+        using var engine = new ReminderEngine(new ReminderEngineOptions
+        {
+            DataDirectory = files.Path, Clock = () => now, PollAnswers = false,
+        });
+        engine.LogDrink(150, "desktop");
+        Assert.Equal(new[] { Key(0), Key(-6) }, engine.History(7).Days.Select(d => d.Date));
+        var snapshot = engine.SyncSnapshot(Guid.Empty, "我", 7);
+        Assert.Equal(7, snapshot.Days.Count);
+        Assert.Equal(150, snapshot.Days[0].ConsumedMl);
+        Assert.Equal(200, snapshot.Days[^1].ConsumedMl);
+        Assert.Equal(150, Assert.Single(engine.History(1).Days).ConsumedMl);
+        Assert.Equal(150, Assert.Single(engine.SyncSnapshot(Guid.Empty, "我", 1).Days).ConsumedMl);
+        // Damage inside the requested range must still be reported.
+        Assert.Throws<JsonException>(() => engine.History(8));
+        Assert.Equal("{", File.ReadAllText(older));
+    }
+
+    [Fact]
     public void DamagedLedgerRecoversFromBackupOrPreservesUnreadableFiles()
     {
         using var files = new TestFiles();
