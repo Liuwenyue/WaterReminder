@@ -17,6 +17,7 @@ internal sealed class ClientConfig
     public bool FloatingWindow { get; set; } = true;
     public bool CompactMode { get; set; }
     public bool AutoStart { get; set; }
+    public bool AutoCheckUpdates { get; set; } = true;
     public double? CompactLeft { get; set; }
     public double? CompactTop { get; set; }
     public double? ExpandedLeft { get; set; }
@@ -76,6 +77,7 @@ internal sealed class ClientConfig
         config.FloatingWindow = display.FloatingWindow;
         config.CompactMode = display.CompactMode;
         config.AutoStart = display.AutoStart;
+        config.AutoCheckUpdates = display.AutoCheckUpdates;
         config.CompactLeft = display.CompactLeft;
         config.CompactTop = display.CompactTop;
         config.ExpandedLeft = display.ExpandedLeft;
@@ -91,6 +93,7 @@ internal sealed class ClientConfig
         FloatingWindow = FloatingWindow,
         CompactMode = CompactMode,
         AutoStart = AutoStart,
+        AutoCheckUpdates = AutoCheckUpdates,
         CompactLeft = CompactLeft,
         CompactTop = CompactTop,
         ExpandedLeft = ExpandedLeft,
@@ -104,6 +107,7 @@ internal sealed class ClientConfig
         FloatingWindow = display.FloatingWindow;
         CompactMode = display.CompactMode;
         AutoStart = display.AutoStart;
+        AutoCheckUpdates = display.AutoCheckUpdates;
         CompactLeft = display.CompactLeft;
         CompactTop = display.CompactTop;
         ExpandedLeft = display.ExpandedLeft;

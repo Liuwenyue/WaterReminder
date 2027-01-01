@@ -43,6 +43,9 @@ internal static class Program
             var configType = assembly.GetType("WaterReminder.Client.ClientConfig")!;
             File.WriteAllText(configFile, """{"serverUrl":"http://localhost/","apiToken":"ui-test-only"}""");
             var config = configType.GetMethod("Load")!.Invoke(null, new object[] { configFile })!;
+            var autoUpdate = configType.GetProperty("AutoCheckUpdates")!;
+            Check((bool)autoUpdate.GetValue(config)!, "old client configuration defaults to checking releases");
+            autoUpdate.SetValue(config, false);
             var offline = new OfflineHandler();
             using var http = new HttpClient(offline);
             using var api = new ReminderApiClient("http://localhost/", "ui-test-only", http);
@@ -87,6 +90,13 @@ internal static class Program
             window.Left = 60;
             window.Top = 60;
             var fullHeight = window.ActualHeight;
+            var setUpdate = type.GetMethod("SetAvailableUpdate", Flags)!;
+            var badge = (Button)window.FindName("UpdateBadge");
+            Check(!badge.IsVisible, "no update badge by default");
+            setUpdate.Invoke(window, new object[] { "v2027.1.2" });
+            window.UpdateLayout();
+            Check(badge.IsVisible && badge.ToolTip.ToString()!.Contains("v2027.1.2"), "badge identifies the release");
+            AssertInside(window, badge, "update badge");
             bool Busy() => (bool)type.GetField("_modeTransitioning", Flags)!.GetValue(window)!;
             bool Compact() => (bool)configType.GetProperty("CompactMode")!.GetValue(config)!;
             void Toggle() => type.GetMethod("CompactButton_Click", Flags)!.Invoke(window,
@@ -118,6 +128,11 @@ internal static class Program
             if (SystemParameters.ClientAreaAnimation)
                 Check(intermediate, "animated collapse has an intermediate height");
             var compactHeight = window.ActualHeight;
+            var dot = (FrameworkElement)window.FindName("UpdateDot");
+            Check(dot.IsVisible && !dot.IsHitTestVisible, "compact update indicator leaves expand button clickable");
+            AssertInside(window, dot, "update indicator");
+            setUpdate.Invoke(window, new object?[] { null });
+            Check(!dot.IsVisible && badge.Visibility == Visibility.Collapsed, "update indicators clear together");
             var miniAmount = (TextBlock)window.FindName("MiniAmount");
             var miniGoal = (TextBlock)window.FindName("MiniGoal");
             var miniPercent = (TextBlock)window.FindName("MiniPercent");
@@ -173,6 +188,7 @@ internal static class Program
             At(area.Left + 40, area.Top + 70, "hiding mid-transition preserves compact anchor");
             using (var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(configFile)))
             {
+                Check(!doc.RootElement.GetProperty("autoCheckUpdates").GetBoolean(), "saving widget position preserves update opt-out");
                 Check(doc.RootElement.GetProperty("compactMode").GetBoolean(),
                     "compact mode preference is saved");
                 Check(Math.Abs(doc.RootElement.GetProperty("windowTop").GetDouble() - (area.Top + 70)) < 1,
@@ -228,6 +244,26 @@ internal static class Program
                 AssertTextFits(miniGoal, "compact goal on this monitor");
                 AssertInside(window, miniPercent, "compact percent on this monitor");
             }
+            var preferences = new SettingsWindow(FamilyHandler.SampleSettings(2000), true, false,
+                _ => Task.FromResult<string?>(null), new DateTime(2026, 11, 18, 12, 0, 0), 0)
+                { Owner = window, Topmost = false, ShowActivated = false };
+            try
+            {
+                typeof(SettingsWindow).GetMethod("ConfigureUpdates", Flags)!.Invoke(preferences,
+                    new object[] { false, "v2027.1.1.1" });
+                preferences.Show();
+                Pump(200);
+                var toggle = (CheckBox)preferences.FindName("AutoCheckUpdatesBox");
+                toggle.BringIntoView();
+                Pump(100);
+                AssertInside(preferences, toggle, "personal update preference");
+                Check(!preferences.AutoCheckUpdates && ((TextBlock)preferences.FindName("UpdateHint")).Text.Contains("v2027.1.1.1"),
+                    "update preference and current version appear in personal settings");
+                toggle.IsChecked = true;
+                Check(preferences.AutoCheckUpdates, "update preference can be enabled");
+            }
+            finally { preferences.Close(); }
+
             var familyHandler = new FamilyHandler();
             using var familyHttp = new HttpClient(familyHandler);
             using var familyApi = new ReminderApiClient("http://localhost/", "ui-test-only", familyHttp);
@@ -300,7 +336,8 @@ internal static class Program
                     Check(dialog.Title.Contains("家人甲"), "member settings identify the selected person");
                     Check(((Border)dialog.FindName("LocalPreferencesCard")).Visibility == Visibility.Collapsed
                         && !((CheckBox)dialog.FindName("FloatingBox")).IsVisible
-                        && !((CheckBox)dialog.FindName("AutoStartBox")).IsVisible,
+                        && !((CheckBox)dialog.FindName("AutoStartBox")).IsVisible
+                        && !((CheckBox)dialog.FindName("AutoCheckUpdatesBox")).IsVisible,
                         "member settings hide this computer's preferences");
                     var goal = dialog.FindName("GoalStepper");
                     goal.GetType().GetProperty("Value")!.SetValue(goal, 2400);
@@ -579,14 +616,17 @@ internal static class Program
         public TaskCompletionSource<HttpResponseMessage>? PendingSettings;
         public bool RejectSettings;
 
+        public static ClientSettingsResponse SampleSettings(int goal) => new()
+        {
+            DailyGoalMl = goal, WorkCupMl = 370, HomeCupMl = 500, WorkStart = "08:30", WorkEnd = "18:00",
+            LunchStart = "12:00", LunchEnd = "13:00", QuietStart = "22:00", MinReminderGapMinutes = 20,
+            ActiveDays = [true, true, true, true, true, false, false], MobilePushEnabled = true
+        };
+
         public static HttpResponseMessage SettingsResponse(int goal) => new(HttpStatusCode.OK)
         {
-            Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(new ClientSettingsResponse
-            {
-                DailyGoalMl = goal, WorkCupMl = 370, HomeCupMl = 500, WorkStart = "08:30", WorkEnd = "18:00",
-                LunchStart = "12:00", LunchEnd = "13:00", QuietStart = "22:00", MinReminderGapMinutes = 20,
-                ActiveDays = [true, true, true, true, true, false, false], MobilePushEnabled = true
-            }, ReminderApiClient.Json), System.Text.Encoding.UTF8, "application/json")
+            Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(SampleSettings(goal),
+                ReminderApiClient.Json), System.Text.Encoding.UTF8, "application/json")
         };
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

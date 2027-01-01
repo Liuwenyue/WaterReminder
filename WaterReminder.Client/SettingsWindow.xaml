@@ -116,6 +116,12 @@
                     <TextBlock Text="登录 Windows 后在后台运行本客户端（只存在本机）" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
                   </StackPanel>
                 </CheckBox>
+                <CheckBox x:Name="AutoCheckUpdatesBox" Style="{StaticResource ToggleSwitch}" Margin="0,8,0,4" IsChecked="True">
+                  <StackPanel>
+                    <TextBlock Text="自动检查客户端更新" FontSize="13"/>
+                    <TextBlock x:Name="UpdateHint" Style="{StaticResource Caption}" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </CheckBox>
               </StackPanel>
             </Border>
           </StackPanel>

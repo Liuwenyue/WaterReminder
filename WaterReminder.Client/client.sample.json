@@ -3,6 +3,7 @@
   "apiToken": "",
   "floatingWindow": true,
   "autoStart": false,
+  "autoCheckUpdates": true,
   "tunnel": {
     "enabled": false,
     "sshPath": "ssh",

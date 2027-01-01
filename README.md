@@ -29,6 +29,14 @@
 
 「设置」可开启中国节假日与调休，默认关闭。日历依据[国务院办公厅 2026 年安排](https://www.beijing.gov.cn/zhengce/zhengcefagui/202511/t20251104_4258873.html)和[2027 年安排](https://chinajob.mohrss.gov.cn/h5/c/2026-11-09/635850.shtml)。放假日关闭提醒，调休上班日开启提醒。未列出的日期及其他年份沿用每周选择。
 
+## Windows 客户端更新
+
+从 `v2027.1.1` 或更早版本升级时，先手动下载一次 [Windows x64 客户端](https://github.com/Liuwenyue/WaterReminder/releases/latest/download/WaterReminder.Client-win-x64.zip)。确认没有待同步记录，在托盘点「退出」，解压后仅替换原目录的 `WaterReminder.Client.exe`。保留已有的 `client.json` 和本机数据目录，再启动程序。此次更新无需改动服务器。
+
+- 客户端默认在启动后检查 GitHub 正式版，距上次检查满 24 小时再查。重复启动沿用本机缓存。发现新版会在托盘菜单和悬浮窗提示，精简模式的展开按钮旁会亮起小圆点。
+- 右键托盘选「检查更新…」可随时手动检查。选择「查看发布页」才会打开浏览器，程序不会自行下载安装或重启。后台检查失败时不弹窗。
+- 在「设置 → 通用」关闭「自动检查客户端更新」并保存，或启动前在 `client.json` 设置 `"autoCheckUpdates": false`。该开关仅对本机生效。检查时只请求公开的版本信息，不发送访问码、服务器地址、饮水记录或 SSH 配置。
+
 ## 最近更新
 
 - 记一杯时，格式错误、字段拼错或水量越界的请求会返回 400。调整总量时必须明确提供 `totalMl`，仍可主动设为 0。

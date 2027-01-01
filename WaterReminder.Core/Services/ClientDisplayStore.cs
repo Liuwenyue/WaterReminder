@@ -14,6 +14,7 @@ public sealed class ClientDisplayPreferences
     public bool CompactMode { get; set; }
     /// <summary>Launch at Windows logon. Registry only; never uploaded.</summary>
     public bool AutoStart { get; set; }
+    public bool AutoCheckUpdates { get; set; } = true;
     public double? CompactLeft { get; set; }
     public double? CompactTop { get; set; }
     public double? ExpandedLeft { get; set; }
@@ -67,6 +68,8 @@ public static class ClientDisplayStore
             prefs.CompactMode = mode;
         if (root["autoStart"] is JsonValue auto && auto.TryGetValue<bool>(out var start))
             prefs.AutoStart = start;
+        if (root["autoCheckUpdates"] is JsonValue updates && updates.TryGetValue<bool>(out var enabled))
+            prefs.AutoCheckUpdates = enabled;
         prefs.CompactLeft = ReadNumber(root, "compactLeft");
         prefs.CompactTop = ReadNumber(root, "compactTop");
         prefs.ExpandedLeft = ReadNumber(root, "expandedLeft");
@@ -89,6 +92,7 @@ public static class ClientDisplayStore
         root["floatingWindow"] = prefs.FloatingWindow;
         root["compactMode"] = prefs.CompactMode;
         root["autoStart"] = prefs.AutoStart;
+        root["autoCheckUpdates"] = prefs.AutoCheckUpdates;
         SetNumber(root, "windowLeft", prefs.WindowLeft);
         SetNumber(root, "windowTop", prefs.WindowTop);
         // Keep legacy keys in sync so an older client still sees a position.

@@ -24,6 +24,7 @@ public partial class SettingsWindow : Window
 
     public bool FloatingWindow => FloatingBox.IsChecked == true;
     public bool AutoStart => AutoStartBox.IsChecked == true;
+    public bool AutoCheckUpdates => AutoCheckUpdatesBox.IsChecked == true;
     public string? PushWardToken => string.IsNullOrWhiteSpace(MemberPushToken.Password) ? null : MemberPushToken.Password.Trim();
 
     public SettingsWindow(
@@ -98,6 +99,12 @@ public partial class SettingsWindow : Window
         WindowEx.EnableDrag(this);
         WpfInterop.EnableKeyboard(this);
         DialogLayout.KeepOnScreen(this);
+    }
+
+    internal void ConfigureUpdates(bool enabled, string currentTag)
+    {
+        AutoCheckUpdatesBox.IsChecked = enabled;
+        UpdateHint.Text = $"当前 {currentTag} · 每天检查 GitHub，仅提示新版";
     }
 
     private void Day_Click(object sender, RoutedEventArgs e) => Validate();

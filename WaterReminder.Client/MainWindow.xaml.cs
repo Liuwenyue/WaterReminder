@@ -41,10 +41,20 @@ internal partial class MainWindow : Window
 
     internal double DisplayMl { get => (double)GetValue(DisplayMlProperty); set => SetValue(DisplayMlProperty, value); }
 
+    internal event Action? UpdateRequested;
+
+    internal void SetAvailableUpdate(string? tag)
+    {
+        UpdateBadge.Visibility = UpdateDot.Visibility = tag is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateBadge.ToolTip = tag is null ? null : $"查看新版 {tag}";
+        ExpandButton.ToolTip = tag is null ? "展开" : $"展开查看新版 {tag}";
+    }
+
     internal MainWindow(ReminderApiClient api, ClientConfig config, Action openSettings)
     {
         ClientTheme.Ensure();
         InitializeComponent();
+        UpdateBadge.Click += (_, _) => UpdateRequested?.Invoke();
         _api = api;
         _config = config;
         _outbox = config.Outbox(api);
@@ -671,7 +681,7 @@ internal partial class MainWindow : Window
             e.Handled = true;
             return;
         }
-        if (e.OriginalSource == UndoButton || e.OriginalSource == MiniUndo) return;
+        if (e.OriginalSource == UndoButton || e.OriginalSource == MiniUndo || e.OriginalSource == UpdateBadge) return;
         if (e.Key is Key.Space or Key.Enter) { DrinkButton_Click(this, new RoutedEventArgs()); e.Handled = true; }
         else if (e.Key == Key.Escape) { Hide(); e.Handled = true; }
     }

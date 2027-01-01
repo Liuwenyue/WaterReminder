@@ -17,6 +17,12 @@ Upgrade the server first. Existing settings, ledgers and access codes remain val
 
 Drinks are persisted locally before upload and retried with the same IDs. The tray must be running to sync. Wait for pending entries to clear before switching servers or credentials. Records supports timestamped entries, individual recovery from per-day backups, daily CSV summaries, 7/30-day statistics and family progress. Averages use recorded days. Goal rates exclude days without a known goal. The optional 2026–2027 Chinese holiday calendar defaults to off and falls back to the weekly schedule on all unlisted dates.
 
+## Windows client updates
+
+If you use v2027.1.1 or earlier, [download the Windows x64 ZIP](https://github.com/Liuwenyue/WaterReminder/releases/latest/download/WaterReminder.Client-win-x64.zip) once. Wait for pending drinks to sync, exit via the tray, replace only `WaterReminder.Client.exe` and start it again. Keep `client.json` and local app data. This feature works with the existing server.
+
+The client checks GitHub for stable releases at startup and every 24 hours while running, reusing its local cache across restarts. The tray and floating window indicate a newer package. Choose **检查更新…** in the tray to check manually. Opening the release page and installing a package both require your action. Disable automatic checks under **设置 → 通用** or set `"autoCheckUpdates": false` in `client.json`. Checks use a separate anonymous request without your ledger, server address, tunnel settings or API token.
+
 ## Recent update
 
 - Malformed drinks, misspelled fields and out-of-range amounts return HTTP 400. A total update requires an explicit `totalMl`, including when setting it to zero.

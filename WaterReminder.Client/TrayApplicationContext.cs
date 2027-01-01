@@ -11,7 +11,7 @@ namespace WaterReminder.Client;
 /// Tray icon and desktop toasts. Scheduling and phone push stay on the server.
 /// Toasts are shown only while <see cref="DesktopToastPolicy"/> allows them (work hours).
 /// </summary>
-internal sealed class TrayApplicationContext : ApplicationContext
+internal sealed partial class TrayApplicationContext : ApplicationContext
 {
     private readonly NotifyIcon _tray;
     private readonly ReminderApiClient _api;
@@ -82,6 +82,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add(_resume);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("设置", null, (_, _) => OpenSettingsFromUi());
+        AddUpdateMenu(menu);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => ExitThread());
         _tray.ContextMenuStrip = menu;
@@ -97,14 +98,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
 
         _timer = new System.Windows.Forms.Timer { Interval = 20_000 };
-        _timer.Tick += async (_, _) => await RefreshAsync(announceStatus: false);
+        _timer.Tick += async (_, _) =>
+        {
+            CheckUpdatesIfDue();
+            await RefreshAsync(announceStatus: false);
+        };
         _timer.Start();
         var startup = new System.Windows.Forms.Timer { Interval = 200 };
         startup.Tick += (_, _) =>
         {
             startup.Stop();
             startup.Dispose();
+            if (_exiting) return;
             if (_config.FloatingWindow) ShowFloating();
+            CheckUpdatesIfDue();
         };
         startup.Start();
 
@@ -190,12 +197,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 now,
                 consumed,
                 api: _api);
+            window.ConfigureUpdates(_config.AutoCheckUpdates, _updates.CurrentTag);
             if (window.ShowDialog() == true)
             {
                 _config.FloatingWindow = window.FloatingWindow;
                 _config.AutoStart = window.AutoStart;
+                _config.AutoCheckUpdates = window.AutoCheckUpdates;
                 ClientStartup.SetEnabled(window.AutoStart);
                 _config.Save();
+                RefreshUpdateIndicators();
+                CheckUpdatesIfDue();
                 if (_config.FloatingWindow) ShowFloating();
                 else HideFloating();
             }
@@ -292,6 +303,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (_window is null)
         {
             _window = new MainWindow(_api, _config, OpenSettingsFromUi);
+            _window.UpdateRequested += ViewAvailableUpdate;
+            _window.SetAvailableUpdate(VisibleUpdate);
         }
         if (!_window.IsVisible) _window.Show();
         _window.Activate();
@@ -419,11 +432,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void SetTip(string text)
     {
+        _lastTip = text;
+        if (VisibleUpdate is { } tag) text = $"新版 {tag} · {text}";
         _tray.Text = text.Length <= 63 ? text : text[..63];
     }
 
     protected override void ExitThreadCore()
     {
+        _exiting = true;
+        _updates.Dispose();
         _timer.Stop();
         _timer.Dispose();
         _showWait.Unregister(null);

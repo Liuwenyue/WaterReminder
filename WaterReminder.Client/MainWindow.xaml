@@ -19,7 +19,12 @@
           <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <Image Source="{StaticResource DropImage}" Width="24" Height="24" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"/>
           <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-            <TextBlock Text="今日喝水" FontSize="15" FontWeight="SemiBold"/>
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="今日喝水" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <Button x:Name="UpdateBadge" Style="{StaticResource ChipButton}" Visibility="Collapsed" Content="新版"
+                      FontSize="12" Height="20" MinHeight="0" MinWidth="0" Tag="10" Padding="6,0" Margin="8,0,0,0"
+                      Foreground="{DynamicResource AccentText}" Background="{DynamicResource AccentSoft}"/>
+            </StackPanel>
             <TextBlock x:Name="DateText" Style="{StaticResource Caption}"/>
           </StackPanel>
           <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
@@ -150,7 +155,9 @@
         </StackPanel>
         <Button x:Name="MiniDrink" Grid.Column="2" Style="{StaticResource PrimaryButton}" Width="40" Height="40" Tag="20" Padding="0"
                 FontFamily="{StaticResource IconFont}" FontSize="16" Content="&#xE710;" Click="DrinkButton_Click" ToolTip="喝一杯"/>
-        <Button Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE740;" Margin="4,0,0,0" ToolTip="展开" Click="CompactButton_Click"/>
+        <Button x:Name="ExpandButton" Grid.Column="3" Style="{StaticResource IconButton}" Content="&#xE740;" Margin="4,0,0,0" ToolTip="展开" Click="CompactButton_Click"/>
+        <Ellipse x:Name="UpdateDot" Grid.Column="3" Fill="{DynamicResource Accent}" Width="7" Height="7"
+                 HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,2,0" Visibility="Collapsed" IsHitTestVisible="False"/>
       </Grid>
     </Grid>
   </Border>

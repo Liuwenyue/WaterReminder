@@ -131,7 +131,7 @@ In the Oracle console, add an ingress rule for TCP 8787 only when the process is
 
 ## Windows client
 
-On a Windows machine with the .NET 8 desktop runtime:
+The [Windows x64 release](https://github.com/Liuwenyue/WaterReminder/releases/latest) includes the .NET runtime. To build a framework-dependent client instead, run this in Windows PowerShell with the .NET SDK installed. The default build requires the .NET 8 desktop runtime on the target PC.
 
 ```powershell
 dotnet publish .\WaterReminder.Client\WaterReminder.Client.csproj -c Release -o .\publish-client
@@ -141,6 +141,12 @@ Put `client.json` next to the exe or at `%LocalAppData%\WaterReminderClient\clie
 
 During work hours the tray shows a toast (`该喝水了` / `已喝 {已喝}/{目标} ml，建议 {建议} ml`) and **记录一杯** logs the work cup. After work end it does not show desktop toasts. Quiet hours stay silent. PushWard reminders offer **已喝水 · N ml** to log the quantity shown and **修改当前已喝水量** to set the day's total. The server resumes the answer stream from its saved cursor and applies each tracked notification only once.
 
+### Client update checks and release packaging
+
+The tray client checks `https://api.github.com/repos/Liuwenyue/WaterReminder/releases/latest` with a separate anonymous request. To disable scheduled checks before first launch, set `"autoCheckUpdates": false` in `client.json`. Manual checks bypass the 24-hour interval. The file `%LocalAppData%\WaterReminderClient\update-check.json` stores the last attempt time and the last valid release tag. A failed request leaves reminders and pending drinks alone.
+
+For each stable client release, set `Version` in `WaterReminder.Client/WaterReminder.Client.csproj` to the numeric tag without the leading `v`. Use `vYYYY.M.D` or `vYYYY.M.D.N` for a same-day revision. Publish the self-contained win-x64 client, include the empty sample configuration, and upload `WaterReminder.Client-win-x64.zip` and its SHA-256 file before marking the release latest. Keep the latest release usable by Windows clients. The checker requires an uploaded, nonempty ZIP with that exact name. Verify the tray reports the new version on a previous build and no pending upgrade on the new build.
+
 ## Settings
 
 Open the tray icon and choose **设置**. The window is the original desktop settings screen. It loads `GET /api/settings` and saves with `PUT /api/settings`, using the API token already in `client.json` (sent as a header, not placed in the URL). Editable fields: daily goal, work cup, home cup, work start, work end, lunch on/off and times, minutes without a drink before work ends, minimum gap, quiet start, weekdays, and whether phone push is enabled. Saving writes `/var/lib/waterreminder/settings.json` and the scheduler uses the new values immediately. The window has no token fields. A request that includes a token is rejected and does not change the file.
@@ -149,14 +155,14 @@ Open the tray icon and choose **设置**. The window is the original desktop set
 
 服务跑在 Linux 上，提醒时间固定为 **Asia/Shanghai**。默认监听 **127.0.0.1:8787**。PushWard 令牌和客户端 API 令牌只放在服务器的环境变量或数据目录（`/var/lib/waterreminder`），不要写入仓库或 Windows 客户端。Windows 客户端用 SSH 隧道连到本机 `127.0.0.1:8787`，`client.json` 里用占位符配置 `tunnel`（不要提交真实 host/密钥）。
 
-自定义数值在 Windows 托盘菜单「设置」里改，其中「显示桌面悬浮窗」和「开机自动启动」是本机偏好。启动后桌面上会看到原来的悬浮窗。点击已喝数字可以改今天的总量；「记录」可补记历史、恢复已删条目和编辑今天。托盘可暂停 30 分钟 / 今日暂停 / 恢复。数据来自服务器，不在本机计时。窗口位置在精简/完整模式间共用左上角锚点。窗口沿用原来的桌面设置界面，读取并保存到服务器的 `settings.json`（`PUT /api/settings`）。窗口里不能看也不能改任何令牌。家人加入走桌面访问码，见下面「家庭版使用与升级」；不要把这里的令牌或 `client.json` 当成注册。
+自定义数值在 Windows 托盘菜单「设置」里改，其中「显示桌面悬浮窗」「开机自动启动」和「自动检查客户端更新」是本机偏好。启动后桌面上会看到原来的悬浮窗。点击已喝数字可以改今天的总量；「记录」可补记历史、恢复已删条目和编辑今天。托盘可暂停 30 分钟 / 今日暂停 / 恢复。数据来自服务器，不在本机计时。窗口位置在精简/完整模式间共用左上角锚点。窗口沿用原来的桌面设置界面，读取并保存到服务器的 `settings.json`（`PUT /api/settings`）。窗口里不能看也不能改任何令牌。家人加入走桌面访问码，见下面「家庭版使用与升级」；不要把这里的令牌或 `client.json` 当成注册。
 
 默认不对外暴露 8787；若改绑到 `0.0.0.0`，才需要在主机防火墙和云安全列表里放行。只新增允许规则，不要清空现有规则，也不要改 SSH。systemd 示例见 `deploy/waterreminder.service`。
 
 ## 家庭版使用与升级
 
 - 同时升级服务器和 Windows 客户端。服务器继续使用原数据目录，原 API 密钥仍是管理员密钥，原有个人记录继续归「我」。升级前备份整个数据目录。家庭账户在 `family.json`，成员数据在 `members/`，请一起保留。
-- Windows 客户端运行需要 .NET 8 桌面运行时。展开专业版，点击「记录」查看最近 30 天内有记录的日期，也可用「前一天」「后一天」查更早的日期。管理员从成员下拉框切换查看，其他成员的详情只读。
+- GitHub Releases 提供的 Windows x64 压缩包自带运行时。使用默认框架依赖构建时，需要安装 .NET 8 桌面运行时。展开专业版，点击「记录」查看最近 30 天内有记录的日期，也可用「前一天」「后一天」查更早的日期。管理员从成员下拉框切换查看，其他成员的详情只读。
 - 访问码和 `client.json` 用于安装 Windows 客户端。管理员在「记录 → 添加成员」输入名称并生成访问码后，把 Windows 客户端交给家人。家人复制 `client.sample.json` 为 `client.json`，在 `serverUrl` 填同一个可访问的服务地址，在 `apiToken` 填自己的访问码。跨设备接入应使用 HTTPS 或为该成员单独配置的 SSH 隧道。停用后旧访问码失效，历史仍可查看。
 - 管理员在「记录 → 家庭成员」选中家人，再点「成员设置」。可调整每日目标、工作杯和家庭杯、上下班、午休、免打扰开始时间、提醒间隔、提醒日期和手机推送。开机启动、悬浮窗及窗口位置由各台电脑自行设置。
 - 管理员若要给某成员发 PushWard，在创建成员时填写该成员的集成密钥，或在「成员设置」里填写新密钥并开启手机推送。密钥留空会保留当前值。每人的集成应只投递到自己的设备。

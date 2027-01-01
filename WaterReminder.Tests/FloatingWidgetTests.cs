@@ -13,10 +13,13 @@ public sealed class FloatingWidgetTests
         Assert.True(prefs.FloatingWindow);
         Assert.False(prefs.CompactMode);
         Assert.False(prefs.AutoStart);
+        Assert.True(prefs.AutoCheckUpdates);
 
         prefs.FloatingWindow = false;
         prefs.CompactMode = true;
         prefs.AutoStart = true;
+        prefs.AutoCheckUpdates = false;
+        prefs.Capture(prefs.ToSettings());
         prefs.WindowLeft = 40;
         prefs.WindowTop = 80;
         var saved = ClientDisplayStore.Apply(original, prefs);
@@ -29,8 +32,23 @@ public sealed class FloatingWidgetTests
         Assert.False(again.FloatingWindow);
         Assert.True(again.CompactMode);
         Assert.True(again.AutoStart);
+        Assert.False(again.AutoCheckUpdates);
         Assert.Equal(40, again.WindowLeft);
         Assert.Equal(80, again.WindowTop);
+    }
+
+    [Fact]
+    public void LocalUpdatePreferencePreservesTunnelAndUnknownFields()
+    {
+        const string original = """{"tunnel":{"enabled":true,"host":"example.org","localPort":5555},"other":[1,2]}""";
+        var prefs = ClientDisplayStore.Read(original);
+        prefs.AutoCheckUpdates = false;
+        var saved = ClientDisplayStore.Apply(original, prefs);
+        var before = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+        var after = System.Text.Json.Nodes.JsonNode.Parse(saved)!;
+        foreach (var field in new[] { "tunnel", "other" })
+            Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(before[field], after[field]));
+        Assert.False(ClientDisplayStore.Read(saved).AutoCheckUpdates);
     }
 
     [Fact]
