@@ -54,13 +54,16 @@ public sealed class ProgressTracker
     private static string Signature(DailyRecord r) => string.Join(";", r.Events.Select(e => $"{e.Id}:{e.AmountMl}:{e.At.Ticks}"));
 
     /// <summary>Records a drink (cup button, keyboard, custom amount). Returns the amount actually recorded.</summary>
-    public int Drink(int amount, string source)
+    public int Drink(int amount, string source) => Drink(amount, source, allowOverGoal: false);
+
+    internal int Drink(int amount, string source, bool allowOverGoal)
     {
         if (amount == 0) return 0;
         Reload();
         if (amount > 0)
         {
-            var remaining = Math.Max(0, Settings.DailyGoalMl - Today.ConsumedMl);
+            var ceiling = allowOverGoal ? WaterCalculator.MaxDailyTotalMl : Settings.DailyGoalMl;
+            var remaining = Math.Max(0, ceiling - Today.ConsumedMl);
             if (remaining == 0) return 0;
             amount = Math.Min(amount, remaining);
         }
@@ -140,6 +143,7 @@ public sealed class ProgressTracker
 
     public void MarkReminded(DateTime at)
     {
+        Today.SnoozeUntil = null;
         LastReminderAt = at;
         Today.LastReminderAt = at;
         _save(Today); // survive a restart: the next reminder keeps a full gap
@@ -155,6 +159,7 @@ public sealed class ProgressTracker
 
     private void Commit()
     {
+        Today.CancelAlert();
         _save(Today);
         Changed?.Invoke();
     }

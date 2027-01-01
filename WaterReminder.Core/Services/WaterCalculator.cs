@@ -313,7 +313,8 @@ public static class WaterCalculator
         => Schedule(settings, now).LastOrDefault(x => x.At <= now)?.At;
 
     public static bool IsActiveDay(UserSettings settings, DateTime date)
-        => settings.ActiveDays[(int)date.DayOfWeek == 0 ? 6 : (int)date.DayOfWeek - 1];
+        => (settings.ChinaHolidays ? ChinaCalendar.Override(date) : null)
+           ?? settings.ActiveDays[(int)date.DayOfWeek == 0 ? 6 : (int)date.DayOfWeek - 1];
 
     public const int MaxDailyTotalMl = 20000;
 

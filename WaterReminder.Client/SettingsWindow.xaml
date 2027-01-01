@@ -207,6 +207,8 @@
                   <ToggleButton x:Name="Sat" Style="{StaticResource Chip}" Content="六" Margin="2" Padding="0" MinWidth="0" HorizontalAlignment="Stretch" Click="Day_Click"/>
                   <ToggleButton x:Name="Sun" Style="{StaticResource Chip}" Content="日" Margin="2" Padding="0" MinWidth="0" HorizontalAlignment="Stretch" Click="Day_Click"/>
                 </UniformGrid>
+                <CheckBox x:Name="HolidayBox" Click="Day_Click" Style="{StaticResource ToggleSwitch}" Margin="0,8,0,0"
+                          Content="中国节假日与调休（2026–2027）" ToolTip="放假日停止提醒，调休上班日开启提醒。其他日期沿用上方选择。"/>
                 <TextBlock x:Name="DaysError" Style="{StaticResource ErrorText}" Margin="0,8,0,0"/>
               </StackPanel>
             </Border>

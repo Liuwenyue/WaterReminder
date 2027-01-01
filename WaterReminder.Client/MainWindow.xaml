@@ -70,11 +70,13 @@
         <Border x:Name="StatusPill" Grid.Row="2" Background="{DynamicResource SurfaceAlt}" CornerRadius="8" Padding="12,8" Margin="0,0,4,16">
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
             <TextBlock x:Name="StatusGlyph" Style="{StaticResource Glyph}" FontSize="14" Text="&#xE823;" Foreground="{DynamicResource TextSecondary}" Margin="0,1,8,0"/>
-            <TextBlock x:Name="StatusText" FontSize="13" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="StatusText" MaxWidth="250" FontSize="13" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
           </StackPanel>
         </Border>
 
-        <Button x:Name="DrinkButton" Grid.Row="3" Style="{StaticResource PrimaryButton}" Height="48" Tag="24" Margin="0,0,4,0" Click="DrinkButton_Click" ToolTip="记录一杯 (空格 / 回车)">
+        <Button x:Name="UndoButton" Height="32" MinHeight="0" Grid.Row="2" Visibility="Collapsed" Style="{StaticResource SecondaryButton}"
+                Margin="0,0,4,16" Padding="4,0" Click="Undo_Click" ToolTip="撤销这条记录（Ctrl + Z）"/>
+        <Button x:Name="DrinkButton" Grid.Row="3" Style="{StaticResource PrimaryButton}" Height="48" Tag="24" Margin="0,0,4,0" Click="DrinkButton_Click" ToolTip="记录一杯（空格 / 回车）· 右键选择水量">
           <StackPanel Orientation="Horizontal">
             <TextBlock x:Name="DrinkGlyph" Style="{StaticResource Glyph}" Text="&#xE710;" FontSize="14" Margin="0,1,8,0"/>
             <TextBlock x:Name="DrinkLabel" Text="喝一杯" FontSize="16" VerticalAlignment="Center"/>
@@ -99,7 +101,7 @@
             <Grid HorizontalAlignment="Center">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <TextBlock Style="{StaticResource Glyph}" Text="&#xE73E;" FontSize="14" Foreground="{DynamicResource Success}" Margin="0,1,8,0"/>
-              <TextBlock x:Name="SnackText" Grid.Column="1" FontSize="13" Foreground="{DynamicResource Success}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <TextBlock x:Name="SnackText" Grid.Column="1" MaxWidth="260" TextWrapping="Wrap"  FontSize="13" Foreground="{DynamicResource Success}" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </Grid>
           </Border>
         </Grid>
@@ -143,7 +145,8 @@
             </TextBox>
             <TextBlock x:Name="MiniGoal" Text=" / 2,000 ml" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondary}"/>
           </StackPanel>
-          <TextBlock x:Name="MiniStatus" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="NoWrap" TextTrimming="None"/>
+          <Button x:Name="MiniUndo" MinHeight="0" Visibility="Collapsed" Click="Undo_Click" Style="{StaticResource ChipButton}" Height="24" Padding="4,0" FontSize="12"/>
+          <TextBlock x:Name="MiniStatus" Style="{StaticResource Caption}" Margin="0,2,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
         <Button x:Name="MiniDrink" Grid.Column="2" Style="{StaticResource PrimaryButton}" Width="40" Height="40" Tag="20" Padding="0"
                 FontFamily="{StaticResource IconFont}" FontSize="16" Content="&#xE710;" Click="DrinkButton_Click" ToolTip="喝一杯"/>

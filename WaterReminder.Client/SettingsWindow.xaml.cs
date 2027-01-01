@@ -44,6 +44,8 @@ public partial class SettingsWindow : Window
         _consumedMl = consumedMl;
         _remindersPaused = current.RemindersPaused;
         _revision = current.Revision;
+        HolidayBox.IsChecked = current.ChinaHolidays ?? false;
+        HolidayBox.IsEnabled = current.ChinaHolidays.HasValue;
         _pauseUntil = current.PauseUntil;
         _days = [Mon, Tue, Wed, Thu, Fri, Sat, Sun];
 
@@ -149,6 +151,7 @@ public partial class SettingsWindow : Window
         MinReminderGapMinutes = GapStepper.Value,
         MobilePushEnabled = MobilePushBox.IsChecked == true,
         // PhoneMode is not edited here: leaving it null keeps the stored value.
+        ChinaHolidays = HolidayBox.IsEnabled ? HolidayBox.IsChecked : null,
         ActiveDays = _days.Select(x => x.IsChecked == true).ToArray(),
         RemindersPaused = _remindersPaused,
         PreservePause = true,

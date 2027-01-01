@@ -32,7 +32,7 @@
         <Border Style="{StaticResource SectionCard}" Padding="16" Margin="0,0,0,12">
           <StackPanel>
             <ComboBox x:Name="HistoryPicker" Style="{StaticResource FluentComboBox}" ItemTemplate="{StaticResource PickerLabel}"
-                      TextSearch.TextPath="Label" AutomationProperties.Name="最近 30 天的饮水记录"
+                      TextSearch.TextPath="Label" AutomationProperties.Name="最近 366 天的饮水记录"
                       SelectionChanged="History_Changed" Margin="0,0,0,12" Visibility="Collapsed"/>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -49,6 +49,15 @@
           </StackPanel>
         </Border>
 
+        <Border Style="{StaticResource SectionCard}" Padding="16" Margin="0,0,0,12">
+          <StackPanel>
+            <TextBlock Text="饮水统计" Style="{StaticResource SectionHeader}"/>
+            <TextBlock x:Name="StatsText" TextWrapping="Wrap" FontSize="13" LineHeight="22" Margin="0,8,0,0"/>
+            <TextBlock Text="日均只统计有记录的日期。达标率仅统计有记录且目标已知的日期。" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+            <TextBlock x:Name="DeliveryText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+          </StackPanel>
+        </Border>
+
         <Border x:Name="FamilyPanel" Visibility="Collapsed" Style="{StaticResource SectionCard}" Padding="16" Margin="0,0,0,12">
           <StackPanel>
             <TextBlock Text="家庭成员" Style="{StaticResource SectionHeader}" Margin="0,0,0,8"/>
@@ -60,7 +69,9 @@
               <Button x:Name="ResetCodeButton" Style="{StaticResource SecondaryButton}" Content="重置访问码" IsEnabled="False" Click="ResetCode_Click" Margin="0,0,8,8"/>
               <Button x:Name="PushTestButton" Style="{StaticResource SecondaryButton}" Content="测试提醒" Click="PushTest_Click" Margin="0,0,0,8"/>
               <Button x:Name="AddMemberButton" Style="{StaticResource SecondaryButton}" Content="添加成员" Click="AddMember_Click" Margin="0,0,8,0"/>
+              <Button x:Name="NudgeButton" Style="{StaticResource SecondaryButton}" Content="关心提醒" Click="Nudge_Click" IsEnabled="False" ToolTip="向所选成员发送一次喝水提醒"/>
             </UniformGrid>
+            <TextBlock x:Name="ComparisonText" FontSize="13" LineHeight="22" TextWrapping="Wrap" Margin="0,12,0,0"/>
             <TextBlock x:Name="FamilyProgressText" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,12,0,0"/>
           </StackPanel>
         </Border>
@@ -110,6 +121,13 @@
           <Button x:Name="ClearButton" Style="{StaticResource DangerGhostButton}" HorizontalAlignment="Left" Click="Clear_Click">
             <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE74D;" FontSize="14" Margin="0,1,8,0"/><TextBlock Text="清空今日"/></StackPanel>
           </Button>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+            <Button x:Name="UndoBackfillButton" Style="{StaticResource SecondaryButton}" Visibility="Collapsed"
+                    Content="撤销补记" Click="UndoBackfill_Click" Margin="0,0,8,0"/>
+            <Button x:Name="BackfillButton" Style="{StaticResource SecondaryButton}" Content="补记" Click="Backfill_Click" Margin="0,0,8,0" ToolTip="为所选日期补记一杯"/>
+            <Button x:Name="RecoveryButton" Style="{StaticResource SecondaryButton}" Content="恢复记录" Click="Recovery_Click" Margin="0,0,8,0" ToolTip="查看所选日期已删除的记录"/>
+            <Button x:Name="ExportButton" Style="{StaticResource SecondaryButton}" Content="导出 CSV" Click="Export_Click" IsEnabled="False" ToolTip="导出当前账本最近 366 天的每日汇总"/>
+          </StackPanel>
           <Button Style="{StaticResource PrimaryButton}" Content="完成" MinWidth="96" HorizontalAlignment="Right" IsDefault="True" IsCancel="True" Click="Close_Click"/>
         </Grid>
       </Border>

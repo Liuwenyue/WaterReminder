@@ -5,6 +5,24 @@ namespace WaterReminder.Services;
 
 public sealed partial class ReminderApiClient
 {
+    public Task<ApiResult<TodayRecordsResponse>> DeletedAsync(string date, CancellationToken ct = default)
+        => ReadAsync<TodayRecordsResponse>($"api/recovery/{Uri.EscapeDataString(date)}", ct);
+
+    public Task<ApiResult<TodayRecordsResponse>> RestoreAsync(string date, Guid id, CancellationToken ct = default)
+        => PostAsync<TodayRecordsResponse>($"api/recovery/{Uri.EscapeDataString(date)}/{id}", new { }, ct);
+
+    public Task<ApiResult<MemberPushFeedback>> NudgeAsync(Guid id, CancellationToken ct = default)
+        => PostAsync<MemberPushFeedback>($"api/family/{id}/nudge", new { }, ct);
+
+    public Task<ApiResult<MemberPushFeedback>> DeliveryAsync(CancellationToken ct = default)
+        => ReadAsync<MemberPushFeedback>("api/delivery", ct);
+
+    public Task<ApiResult<SyncOperationsResponse>> SyncAsync(SyncOperation operation, CancellationToken ct = default)
+        => PostAsync<SyncOperationsResponse>("api/sync/operations", new SyncOperationsRequest { Operations = [operation] }, ct);
+
+    public Task<ApiResult<StatusResponse>> SnoozeAsync(int minutes, CancellationToken ct = default)
+        => PostAsync<StatusResponse>($"api/snooze/{minutes}", new { }, ct);
+
     public Task<ApiResult<FamilyProgressOverview>> GetFamilyProgressAsync(CancellationToken ct = default)
         => ReadAsync<FamilyProgressOverview>("api/family/progress", ct);
 

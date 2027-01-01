@@ -50,6 +50,7 @@ public static class SettingsEditor
         MinReminderGapMinutes = settings.MinReminderGapMinutes,
         MobilePushEnabled = settings.MobilePushEnabled,
         PhoneMode = settings.PhoneMode,
+        ChinaHolidays = settings.ChinaHolidays,
         ActiveDays = settings.ActiveDays is { Length: 7 } days ? (bool[])days.Clone() : [],
         RemindersPaused = settings.RemindersPaused,
         PauseUntil = settings.PauseUntil,
@@ -197,6 +198,7 @@ public static class SettingsEditor
         target.MinReminderGapMinutes = update.MinReminderGapMinutes;
         target.MobilePushEnabled = update.MobilePushEnabled;
         if (update.PhoneMode is { } mode) target.PhoneMode = mode;
+        if (update.ChinaHolidays is { } holidays) target.ChinaHolidays = holidays;
         target.ActiveDays = (bool[])update.ActiveDays.Clone();
         if (!update.PreservePause)
         {

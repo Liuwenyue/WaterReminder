@@ -31,6 +31,8 @@ internal partial class MainWindow : Window
     private bool _modeTransitioning;
     private int _modeGeneration;
     private int _steadyPolls;
+    private int _pollGeneration;
+    private bool _polling;
     private string? _statusFingerprint;
     private bool _drinkRequestInFlight;
     private bool _pauseRequestInFlight;
@@ -45,6 +47,8 @@ internal partial class MainWindow : Window
         InitializeComponent();
         _api = api;
         _config = config;
+        _outbox = config.Outbox(api);
+        ConfigureShortcuts();
         _openSettings = openSettings;
         Loaded += (_, _) => { ApplyMode(); PlaceWindow(); };
         IsVisibleChanged += (_, _) =>
@@ -230,22 +234,34 @@ internal partial class MainWindow : Window
             _steadyPolls = 0;
             _refreshTimer.Interval = TimeSpan.FromSeconds(5);
         }
-        if (_editing) return;
+        // A slow status request must be allowed to finish. Only explicit refreshes
+        // after a user action may supersede the current request.
+        if (_editing || (fromTimer && _polling)) return;
+        _polling = true;
+        var generation = ++_pollGeneration;
+        var before = _outbox.Revision;
         try
         {
             var result = await _api.GetStatusAsync();
-            if (_editing) return;
+            if (_editing || generation != _pollGeneration || before != _outbox.Revision) return;
+            _offline = !result.Ok;
             if (!result.Ok || result.Value is null)
             {
                 if (result.StatusCode == 429)
                     StatusText.Text = "请求太频繁，稍后再试";
                 else if (result.StatusCode is 401 or 403 && !string.IsNullOrWhiteSpace(result.Error))
                     StatusText.Text = result.Error;
+                else
+                {
+                    if (_outbox.OfflineStatus() is { } cache) ApplyStatus(cache);
+                    StatusText.Text = MiniStatus.Text = QueueLabel();
+                }
                 NextInterval(unchanged: true);
                 return;
             }
 
             var status = result.Value;
+            _outbox.Remember(status);
             var fingerprint = string.Join("|", status.ConsumedMl, status.GoalMl, status.RemindersPaused, status.NextReminder, status.StatusText, status.DesktopAlert?.Id, status.SuggestedMl);
             var unchanged = fromTimer && fingerprint == _statusFingerprint;
             _statusFingerprint = fingerprint;
@@ -254,8 +270,11 @@ internal partial class MainWindow : Window
         }
         catch
         {
-            // The tray already reports connection trouble. Keep the last numbers on screen.
-            NextInterval(unchanged: true);
+            if (generation == _pollGeneration) NextInterval(unchanged: true);
+        }
+        finally
+        {
+            if (generation == _pollGeneration) _polling = false;
         }
     }
 
@@ -271,7 +290,7 @@ internal partial class MainWindow : Window
         _status = status;
         var consumed = status.ConsumedMl;
         var goal = Math.Max(1, status.GoalMl);
-        var progress = consumed / (double)goal;
+        var progress = Math.Min(1, consumed / (double)goal);
         var done = status.GoalMl > 0 && consumed >= status.GoalMl;
         var cup = FloatingWidgetView.CurrentCupMl(status);
         var percent = FloatingWidgetView.Percent(consumed, status.GoalMl);
@@ -301,13 +320,13 @@ internal partial class MainWindow : Window
         if (done && !_wasDone && IsLoaded) Celebrate();
         _wasDone = done;
 
-        var canDrink = FloatingWidgetView.CanDrink(consumed, status.GoalMl);
+        var canDrink = cup > 0 && consumed + cup <= WaterCalculator.MaxDailyTotalMl;
         DrinkButton.IsEnabled = canDrink && !_drinkRequestInFlight;
         MiniDrink.IsEnabled = canDrink && !_drinkRequestInFlight;
-        DrinkLabel.Text = done ? "今日目标已完成" : "喝一杯";
-        DrinkAmount.Visibility = done ? Visibility.Collapsed : Visibility.Visible;
+        DrinkLabel.Text = done ? "继续记录" : "喝一杯";
+        DrinkAmount.Visibility = Visibility.Visible;
         DrinkGlyph.Text = done ? "\uE73E" : "\uE710";
-        MiniDrink.ToolTip = done ? "今日目标已完成" : $"喝一杯（{cup} ml）";
+        MiniDrink.ToolTip = $"记录 {cup} ml · 右键选择水量";
 
         StatusText.Text = status.StatusText;
         var brush = done ? "Success" : status.RemindersPaused ? "Warning" : status.SuggestedMl > 0 ? "AccentText" : "TextSecondary";
@@ -323,7 +342,9 @@ internal partial class MainWindow : Window
 
         PauseGlyph.Text = status.RemindersPaused ? "\uE768" : "\uE769";
         PauseLabel.Text = status.RemindersPaused ? "恢复" : "暂停";
-        PauseButton.ToolTip = status.RemindersPaused ? "恢复提醒" : "今天剩余时间不再提醒";
+        PauseButton.ToolTip = status.RemindersPaused ? "恢复提醒" : "今日暂停 · 右键选择时长或稍后提醒";
+        if (_offline || _outbox.Count > 0 || _outbox.Warning is not null)
+            StatusText.Text = MiniStatus.Text = QueueLabel();
     }
 
     private void UpdateAmountText() => AmountText.Text = Math.Round(DisplayMl).ToString("N0");
@@ -364,7 +385,7 @@ internal partial class MainWindow : Window
     {
         if (!_clicks.Enter()) return;
         try {
-        if (_drinkRequestInFlight || _status is null || !FloatingWidgetView.CanDrink(_status.ConsumedMl, _status.GoalMl)) return;
+        if (_drinkRequestInFlight || _status is null || !DrinkButton.IsEnabled) return;
         await LogDrinkAsync(FloatingWidgetView.CurrentCupMl(_status));
     
         }
@@ -375,7 +396,7 @@ internal partial class MainWindow : Window
     {
         if (!_clicks.Enter()) return;
         try {
-        var cup = _status is null ? 370 : FloatingWidgetView.CurrentCupMl(_status);
+        var cup = _status is null ? 300 : FloatingWidgetView.CurrentCupMl(_status);
         var dialog = new AmountWindow(initial: cup, cup: cup) { Owner = this };
         if (dialog.ShowDialog() == true) await LogDrinkAsync(dialog.AmountMl);
     
@@ -387,17 +408,11 @@ internal partial class MainWindow : Window
     {
         if (_drinkRequestInFlight) return;
         _drinkRequestInFlight = true;
-        ApplyStatus(_status ?? new StatusResponse());
+        if (_status is not null) ApplyStatus(_status);
         try
         {
-            var result = await _api.LogAmountAsync(amount);
-            if (!result.Ok || result.Value is null)
-            {
-                ShowSnack(string.IsNullOrWhiteSpace(result.Error) ? "没能记下这一杯" : result.Error);
-                return;
-            }
-            ShowSnack(string.IsNullOrWhiteSpace(result.Value.Message) ? $"已记 {result.Value.RecordedMl} ml" : result.Value.Message);
-            await RefreshAsync();
+            var result = await _outbox.DrinkAsync(amount);
+            PresentDrink(result);
         }
         finally
         {
@@ -433,7 +448,7 @@ internal partial class MainWindow : Window
                 var day = _status is not null
                     && DateTime.TryParse(_status.Now, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var now)
                     ? now.Date
-                    : DateTime.Today;
+                    : ShanghaiClock.Now().Date;
                 update.RemindersPaused = true;
                 update.PauseUntil = day.AddDays(1).ToString("yyyy-MM-ddTHH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
             }
@@ -454,12 +469,13 @@ internal partial class MainWindow : Window
     {
         if (!_clicks.Enter()) return;
         try {
-        var cup = _status is null ? 370 : FloatingWidgetView.CurrentCupMl(_status);
+        var cup = _status is null ? 300 : FloatingWidgetView.CurrentCupMl(_status);
         DateTime? serverNow = null;
         if (_status is not null
             && DateTime.TryParse(_status.Now, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var now))
             serverNow = now;
-        var dialog = new RecordsWindow(_api, cup, serverNow) { Owner = this };
+        EndUndo();
+        var dialog = new RecordsWindow(_api, cup, serverNow) { Owner = this, Outbox = _outbox };
         dialog.ShowDialog();
         await RefreshAsync();
     
@@ -513,6 +529,8 @@ internal partial class MainWindow : Window
     private void BeginEditTotal()
     {
         if (_editing || _status is null) return;
+        if (_outbox.Count > 0) { ShowSnack("请等离线记录同步后再修改总量"); return; }
+        EndUndo();
         _editing = true;
         // Snapshot the ledger day the user is looking at: the total-correction
         // API has no date parameter, so the write must be re-checked against
@@ -520,7 +538,7 @@ internal partial class MainWindow : Window
         // (_status is already proven non-null by the guard above.)
         _editTotalDate = DateTime.TryParse(_status.Now, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var now)
             ? DateOnly.FromDateTime(now)
-            : DateOnly.FromDateTime(DateTime.Now);
+            : DateOnly.FromDateTime(ShanghaiClock.Now());
         var editor = Editor;
         editor.Text = _status.ConsumedMl.ToString(System.Globalization.CultureInfo.InvariantCulture);
         EditorHost.Visibility = Visibility.Collapsed;
@@ -647,6 +665,13 @@ internal partial class MainWindow : Window
     private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (_modeTransitioning || _editing || e.IsRepeat || e.OriginalSource is System.Windows.Controls.TextBox) return;
+        if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && _outbox.CanUndo)
+        {
+            Undo_Click(this, new RoutedEventArgs());
+            e.Handled = true;
+            return;
+        }
+        if (e.OriginalSource == UndoButton || e.OriginalSource == MiniUndo) return;
         if (e.Key is Key.Space or Key.Enter) { DrinkButton_Click(this, new RoutedEventArgs()); e.Handled = true; }
         else if (e.Key == Key.Escape) { Hide(); e.Handled = true; }
     }

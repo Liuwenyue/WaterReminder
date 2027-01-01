@@ -10,6 +10,7 @@ namespace WaterReminder.Client;
 /// <summary>Daily records and member management.</summary>
 public partial class RecordsWindow : Window
 {
+    public DrinkOutbox? Outbox { get; init; }
     private readonly ReminderApiClient _api;
     private readonly int _cupMl;
     private DateOnly _today;
@@ -34,18 +35,21 @@ public partial class RecordsWindow : Window
         InitializeComponent();
         _api = api;
         _cupMl = cupMl;
-        _serverNow = serverNow ?? DateTime.Now;
+        _serverNow = serverNow ?? ShanghaiClock.Now();
         _today = DateOnly.FromDateTime(_serverNow);
         _selected = _today;
         WindowEx.EnableDrag(this);
         WpfInterop.EnableKeyboard(this);
         DialogLayout.KeepOnScreen(this);
-        Closed += (_, _) => { _closed = true; CancelMemberSettingsLoad(); };
+        _backfillTimer.Tick += (_, _) => EndBackfillUndo();
+        Closed += (_, _) => { _backfillTimer.Stop(); _closed = true; CancelMemberSettingsLoad(); };
         Loaded += async (_, _) =>
         {
             await ReloadAsync();
             await LoadFamilyAsync();
             await LoadHistoryAsync();
+            var delivery = await _api.DeliveryAsync();
+            if (_member is null && delivery.Value is { } value) DeliveryText.Text = DescribeDelivery(value);
         };
     }
 
@@ -55,7 +59,11 @@ public partial class RecordsWindow : Window
         var date = _selected;
         var member = _member;
         var key = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (_lastBackfill?.Date != key || member is not null) EndBackfillUndo();
         _records = null;
+        BackfillButton.Visibility = RecoveryButton.Visibility = member is null ? Visibility.Visible : Visibility.Collapsed;
+        BackfillButton.IsEnabled = Outbox is not null && date <= _today && date > _today.AddDays(-366);
+        RecoveryButton.IsEnabled = date <= _today && date > _today.AddDays(-StorageService.MaxRecordDays);
         ClearButton.IsEnabled = false;
         RecordsList.ItemsSource = null;
         DateLabel.Text = key;
@@ -84,14 +92,13 @@ public partial class RecordsWindow : Window
         DateLabel.Text = dateLabel;
         TitleText.Text = date == _today ? "今日记录" : "历史记录";
         var goal = result.Value.GoalKnown ? $"{result.Value.GoalMl:N0} ml" : "目标未记录";
-        SummaryText.Text = count == 0
-            ? (editable ? dateLabel : $"{dateLabel} · 只读")
-            : $"共 {count} 条 · 合计 {result.Value.ConsumedMl:N0} / {goal}" + (editable ? "" : " · 只读");
+        var access = editable ? "" : member is null && BackfillButton.IsEnabled ? " · 可补记" : " · 只读";
+        SummaryText.Text = (count == 0 ? dateLabel : $"共 {count} 条 · 合计 {result.Value.ConsumedMl:N0} / {goal}") + access;
         EmptyState.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
         RecordsList.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyTitle.Text = date == _today ? "今天还没有喝水记录" : "这一天没有记录";
         EmptyHint.Text = editable && member is null ? "在主窗口点「喝一杯」就会出现在这里" : "可选择其他日期查看";
-        ClearButton.IsEnabled = editable && member is null && count > 0;
+        ClearButton.IsEnabled = editable && member is null && count > 0 && !(Outbox?.Count > 0);
         ClearButton.Visibility = editable && member is null ? Visibility.Visible : Visibility.Collapsed;
         NextDayButton.IsEnabled = _selected < _today;
         PrevDayButton.IsEnabled = true;
@@ -115,6 +122,9 @@ public partial class RecordsWindow : Window
     private async Task LoadHistoryAsync()
     {
         var version = ++_viewVersion;
+        ExportButton.IsEnabled = false;
+        StatsText.Text = "正在读取…";
+        _history.Clear();
         var response = _member is { } member
             ? await _api.GetFamilyHistoryAsync(member, 366)
             : await _api.GetHistoryAsync(366);
@@ -143,6 +153,9 @@ public partial class RecordsWindow : Window
                 if (DateOnly.TryParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsed))
                     _history[parsed] = day;
         }
+        ExportButton.IsEnabled = response.Ok && _history.Count > 0;
+        StatsText.Text = response.Ok ? FormatStats(7) + "\n" + FormatStats(30)
+            + $"\n连续达标 {DrinkStats.Streak(_history.Values, _today)} 天" : "统计暂不可用";
         ShowPeriod();
     }
 
@@ -150,6 +163,7 @@ public partial class RecordsWindow : Window
     {
         if (_updatingPickers || MemberPicker.SelectedItem is not MemberOption option) return;
         CancelMemberSettingsLoad();
+        DeliveryText.Text = FamilyProgressText.Text = "";
         _member = option.Member.Id == Guid.Empty ? null : option.Member.Id;
         _selected = _today;
         UpdateMemberActions();
@@ -227,8 +241,11 @@ public partial class RecordsWindow : Window
             return;
         }
         var id = _member ?? Guid.Empty;
+        ComparisonText.Text = string.Join("\n", (response.Value.Members ?? []).Select(m =>
+            $"{m.Member.Name}　{m.ConsumedMl:N0}/{m.GoalMl:N0} ml · 连续 {m.Streak} 天"));
         var row = response.Value.Members?.FirstOrDefault(item => item.Member.Id == id);
         if (row is null) return;
+        if (row.Delivery is { } delivery) DeliveryText.Text = DescribeDelivery(delivery);
         var amount = row.GoalMl > 0 ? $"{row.ConsumedMl:N0} / {row.GoalMl:N0} ml" : $"{row.ConsumedMl:N0} ml";
         var last = DateTime.TryParse(row.LastRecordAt, out var at) ? at.ToString("M月d日 HH:mm") : "还没有记录";
         FamilyProgressText.Text = $"今日 {amount} · 本周有记录 {row.WeekRecordedDays} 天，达标 {row.WeekAchievedDays} 天 · 最近 {last} · {row.Push.Message}";
@@ -238,6 +255,7 @@ public partial class RecordsWindow : Window
     {
         var active = MemberPicker.SelectedItem is MemberOption { Member: { Archived: false } } option
             && option.Member.Id != Guid.Empty;
+        NudgeButton.IsEnabled = active;
         ArchiveMemberButton.IsEnabled = active;
         ResetCodeButton.IsEnabled = active;
         PushTestButton.IsEnabled = MemberPicker.SelectedItem is MemberOption { Member.Archived: false };
@@ -302,7 +320,7 @@ public partial class RecordsWindow : Window
                 return saved.Ok ? null : saved.Error ?? "无法保存该成员设置，请重试。";
             }, _serverNow, today.Value.ConsumedMl, member.Name) { Owner = this };
             if (dialog.ShowDialog() == true && !_closed && _member == member.Id)
-                await Task.WhenAll(ReloadAsync(), LoadHistoryAsync());
+                await RefreshAfterChangeAsync();
         }
         finally
         {
@@ -491,7 +509,7 @@ public partial class RecordsWindow : Window
             }
             var saved = await _api.EditRecordAsync(item.Event.Id, amount);
             if (!saved.Ok) { SummaryText.Text = saved.Error ?? "没能修改"; return; }
-            await Task.WhenAll(ReloadAsync(), LoadHistoryAsync());
+            await RefreshAfterChangeAsync();
         }
         finally
         {
@@ -528,7 +546,7 @@ public partial class RecordsWindow : Window
             }
             var saved = await _api.DeleteRecordAsync(item.Event.Id);
             if (!saved.Ok) { SummaryText.Text = saved.Error ?? "没能删除"; return; }
-            await Task.WhenAll(ReloadAsync(), LoadHistoryAsync());
+            await RefreshAfterChangeAsync();
         }
         finally
         {
@@ -549,7 +567,7 @@ public partial class RecordsWindow : Window
         var saved = await _api.ChangeFamilyRecordAsync(memberId, records.Date, item.Event.Id, amount);
         if (_closed || !ReferenceEquals(_records, records)) return;
         if (!saved.Ok) { SummaryText.Text = saved.Error ?? "无法保存修改。"; return; }
-        await Task.WhenAll(ReloadAsync(), LoadHistoryAsync());
+        await RefreshAfterChangeAsync();
     }
 
     private async void Clear_Click(object sender, RoutedEventArgs e)
@@ -557,7 +575,7 @@ public partial class RecordsWindow : Window
         if (!_clicks.Enter()) return;
         try {
         if (_recordMutationInFlight || _member is not null || _records is not { Editable: true } records || records.Events.Count == 0) return;
-        if (!ConfirmDialog.Ask(this, "清空今天的所有记录？", $"{records.Date} 的饮水进度将归零，此操作无法撤销。", "清空", danger: true)) return;
+        if (!ConfirmDialog.Ask(this, "清空今天的所有记录？", $"{records.Date} 的饮水进度将归零，可在「恢复记录」中逐条找回已有备份。", "清空", danger: true)) return;
         _recordMutationInFlight = true;
         ClearButton.IsEnabled = false;
         try
@@ -574,7 +592,7 @@ public partial class RecordsWindow : Window
                 {
                     _selected = _today = date;
                     var refreshedVersion = _detailVersion + 1;
-                    await Task.WhenAll(ReloadAsync(), LoadHistoryAsync());
+                    await RefreshAfterChangeAsync();
                     if (_closed || refreshedVersion != _detailVersion) return;
                 }
                 SummaryText.Text = saved.Error ?? "账本日期已变更，请查看今日记录后重新确认清空。";
@@ -586,7 +604,7 @@ public partial class RecordsWindow : Window
                 SummaryText.Text = saved.Error ?? "没能清空";
                 return;
             }
-            await Task.WhenAll(ReloadAsync(), LoadHistoryAsync());
+            await RefreshAfterChangeAsync();
         }
         finally
         {

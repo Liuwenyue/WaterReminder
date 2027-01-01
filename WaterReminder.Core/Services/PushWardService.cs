@@ -341,6 +341,8 @@ public sealed class PushWardService : IDisposable
     public Task<bool> PublishTrackedAsync(PushWardMessage message, DateTime date, CancellationToken ct = default)
         => PublishCoreAsync(message, date, ct);
 
+    public string? LastDeliveryError { get; private set; }
+
     private async Task<bool> PublishCoreAsync(PushWardMessage message, DateTime? date, CancellationToken ct)
     {
         try
@@ -357,7 +359,16 @@ public sealed class PushWardService : IDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             using var response = await _http.SendAsync(request, timeout.Token).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode) return false;
+            if (!response.IsSuccessStatusCode)
+            {
+                if (date.HasValue || message.Payload.CollapseId == PushWardMessageBuilder.ReminderCollapseId) LastDeliveryError = (int)response.StatusCode switch
+                {
+                    401 or 403 => "渠道拒绝认证，请检查推送密钥",
+                    429 => "推送渠道限流",
+                    var code => $"推送渠道返回 HTTP {code}"
+                };
+                return false;
+            }
             if (date is { } day && _replies is not null)
             {
                 using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
@@ -367,9 +378,16 @@ public sealed class PushWardService : IDisposable
             }
             return true;
         }
-        catch
+        catch (Exception error)
         {
-            return false; // 离线 / DNS / TLS / 超时：静默，下个周期再试
+            if (date.HasValue || message.Payload.CollapseId == PushWardMessageBuilder.ReminderCollapseId) LastDeliveryError = error switch
+            {
+                OperationCanceledException => "发送超时或已取消",
+                HttpRequestException => "无法连接推送渠道",
+                JsonException => "渠道响应格式异常",
+                _ => "推送处理失败"
+            };
+            return false;
         }
     }
 

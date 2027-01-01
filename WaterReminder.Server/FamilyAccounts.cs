@@ -222,7 +222,11 @@ internal sealed class FamilyAccounts : IDisposable
                 var last = history.FirstOrDefault();
                 var lastAt = last is null ? null : engine.RecordsFor(last.Date)?.Events.OrderByDescending(item => item.At).FirstOrDefault()?.At;
                 return new FamilyProgress(member, status.ConsumedMl, status.GoalMl, lastAt,
-                    days.Count(day => day.GoalMl > 0 && day.ConsumedMl >= day.GoalMl), days.Count, engine.SafePushFeedback());
+                    days.Count(day => day.GoalMl > 0 && day.ConsumedMl >= day.GoalMl), days.Count, engine.SafePushFeedback())
+                {
+                    Streak = DrinkStats.Streak(history, today),
+                    Delivery = engine.Delivery()
+                };
             }).ToList();
             return new(monday, members);
         }

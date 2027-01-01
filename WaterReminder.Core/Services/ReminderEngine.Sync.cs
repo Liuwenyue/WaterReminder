@@ -47,11 +47,14 @@ public sealed partial class ReminderEngine
             foreach (var operation in request.Operations)
                 if (!ValidateOperation(operation, today, out error)) return false;
 
-            var stored = _storage.ListDailyRecords().ToDictionary(record => record.Date);
+            var stored = request.Operations.Select(op => op.Date).Distinct().ToDictionary(
+                key => key, key => _storage.LoadDailyRecord(DateOnly.ParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture)));
+            var receipts = _storage.PriorReceipts(stored);
             var working = new Dictionary<string, DailyRecord>();
             var touched = new HashSet<string>();
             var seen = new Dictionary<Guid, string>();
             var result = new SyncOperationsResponse();
+            var invalidate = false;
 
             DailyRecord ForDate(string date)
             {
@@ -78,11 +81,7 @@ public sealed partial class ReminderEngine
                     touched.Add(operation.Date);
                     continue;
                 }
-                SyncOperationReceipt? previous = null;
-                foreach (var record in stored.Values)
-                    if (record.SyncReceipts is not null && record.SyncReceipts.TryGetValue(operation.Id, out var receipt))
-                        previous = receipt;
-                if (previous is not null)
+                if (receipts.TryGetValue(operation.Id, out var previous))
                 {
                     if (previous.Fingerprint != fingerprint)
                     {
@@ -102,6 +101,11 @@ public sealed partial class ReminderEngine
                     conflict = true;
                     return false;
                 }
+                if (changed && date == today)
+                {
+                    target.CancelAlert();
+                    invalidate = true;
+                }
                 (target.SyncReceipts ??= [])[operation.Id] = new(fingerprint, changed);
                 seen[operation.Id] = fingerprint;
                 touched.Add(operation.Date);
@@ -109,6 +113,11 @@ public sealed partial class ReminderEngine
             }
 
             if (working.Count > 0) _storage.SaveDailyRecords(working.Values);
+            if (invalidate)
+            {
+                ClearDesktop();
+                _push.RetractRemindersBestEffort();
+            }
             now = RefreshLocked();
             result.Days = touched.OrderByDescending(date => date).Select(date =>
                 MapRecords(ForDate(date),
@@ -125,6 +134,11 @@ public sealed partial class ReminderEngine
         if (operation is null || operation.Id == Guid.Empty ||
             !DateOnly.TryParseExact(operation.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             || date > today || date.Year < 1900 || operation.Source?.Length > 64) return false;
+        if (operation.Kind == "drink" && date <= today.AddDays(-StorageService.MaxRecordDays))
+        {
+            error = "日期已超出账本保留范围。";
+            return false;
+        }
         if (operation.GoalMl is < 100 or > 10000) return false;
         if (operation.At is { } text && (!TryOperationTime(text, out var at) || DateOnly.FromDateTime(at) != date))
         {
@@ -183,6 +197,14 @@ public sealed partial class ReminderEngine
         {
             case "drink":
             case "import":
+                if (operation.Source == "desktop-alert" &&
+                    (date != today || record.AlertKey != operation.Id || record.AlertAmountMl != operation.AmountMl
+                     || record.AlertAt is not { } sent || now - sent > DesktopAlertLifetime
+                     || !WaterCalculator.ShouldShowDesktop(_settings, now)))
+                {
+                    error = "这条提醒已处理或过期，未重复记账。";
+                    return false;
+                }
                 var eventId = operation.Kind == "import" ? operation.EventId!.Value : operation.Id;
                 var amount = operation.AmountMl!.Value;
                 var source = string.IsNullOrWhiteSpace(operation.Source)
@@ -214,7 +236,19 @@ public sealed partial class ReminderEngine
                     changed = true;
                 }
                 break;
-            case "delete": changed = record.Events.RemoveAll(e => e.Id == operation.EventId) > 0; break;
+            case "delete":
+                if (operation.Source == "desktop-undo")
+                {
+                    var original = record.Events.FirstOrDefault(e => e.Id == operation.EventId);
+                    var sum = record.Events.Sum(e => (long)e.AmountMl);
+                    if (original is null || original.AmountMl != operation.AmountMl || sum < original.AmountMl)
+                    {
+                        error = "记录或总量已变更，请在记录页核对后再操作。";
+                        return false;
+                    }
+                }
+                changed = record.Events.RemoveAll(e => e.Id == operation.EventId) > 0;
+                break;
             case "edit":
                 var edited = record.Events.FirstOrDefault(e => e.Id == operation.EventId);
                 if (edited is null)

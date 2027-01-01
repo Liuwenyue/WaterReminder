@@ -22,6 +22,7 @@ public sealed class UserSettings
     public int MinReminderGapMinutes { get; set; } = 20;
     /// <summary>Start of complete silence after work (also the end of evening push reminders).</summary>
     public TimeSpan QuietStart { get; set; } = new(23, 0, 0);
+    public bool ChinaHolidays { get; set; }
     public bool[] ActiveDays { get; set; } = [true, true, true, true, true, false, false];
     // Phone push is PushWard only. The headless server reads the token from
     // WATERREMINDER_PUSHWARD_TOKEN or from its data directory (never from the Windows client).
@@ -54,6 +55,18 @@ public sealed class DailyRecord
     public string Date { get; set; } = DateOnly.FromDateTime(DateTime.Now).ToString("yyyy-MM-dd");
     public List<WaterEvent> Events { get; set; } = [];
     /// <summary>Last reminder fired on this day. Persisted so a restart does not break the minimum gap.</summary>
+    public DateTime? SnoozeUntil { get; set; }
+    public Guid? AlertKey { get; set; }
+    public int AlertAmountMl { get; set; }
+    public DateTime? AlertDue { get; set; }
+    public DateTime? AlertAt { get; set; }
+    public void CancelAlert()
+    {
+        AlertKey = null;
+        AlertDue = AlertAt = null;
+        AlertAmountMl = 0;
+        SnoozeUntil = null;
+    }
     public DateTime? LastReminderAt { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public HashSet<string>? PhoneReceipts { get; set; }

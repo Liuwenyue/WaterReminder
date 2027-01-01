@@ -10,7 +10,7 @@ public static class RecordLabels
         "custom" => amountMl < 0 ? "手动修正" : "自定义",
         "adjust" => "修正",
         PushWardMessageBuilder.RecordSource => PushWardMessageBuilder.ChannelLabel,
-        "toast" or "notification" => "通知中记录",
+        "desktop-alert" or "toast" or "notification" => "通知中记录",
         _ => "手动记录",
     };
 }

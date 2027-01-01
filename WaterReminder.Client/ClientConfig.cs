@@ -27,6 +27,11 @@ internal sealed class ClientConfig
     [JsonIgnore]
     public string SourcePath { get; set; } = "";
 
+    private DrinkOutbox? _outbox;
+    public DrinkOutbox Outbox(ReminderApiClient api) => _outbox ??= new DrinkOutbox(api,
+        Path.Combine(Path.GetDirectoryName(DefaultPath())!, "sync"),
+        Tunnel is { Enabled: true } t ? $"{ServerUrl}|{t.User}@{t.Host}:{t.RemotePort}" : ServerUrl, ApiToken);
+
     public static string DefaultPath()
         => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

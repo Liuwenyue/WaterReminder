@@ -11,6 +11,12 @@ Reminder rules run headless on Linux. The Windows client provides the floating w
 
 Phone reminders go through PushWard. The server defaults to `127.0.0.1:8787`. The Windows client can open an SSH local forward from the optional `tunnel` block in `client.json`. The sample uses placeholder values.
 
+## Desktop shortcuts and data
+
+Upgrade the server first. Existing settings, ledgers and access codes remain valid. In the connected Windows app, right-click the cup for 100, 200, 300 or 500 ml. Manual entries can exceed the daily goal. A scheduled alert logs the suggested amount. Use Ctrl+Z or the tray menu within 10 seconds to undo the last cup. Right-click pause for a 5, 10 or 15 minute snooze or to set a pause deadline.
+
+Drinks are persisted locally before upload and retried with the same IDs. The tray must be running to sync. Wait for pending entries to clear before switching servers or credentials. Records supports timestamped entries, individual recovery from per-day backups, daily CSV summaries, 7/30-day statistics and family progress. Averages use recorded days. Goal rates exclude days without a known goal. The optional 2026–2027 Chinese holiday calendar defaults to off and falls back to the weekly schedule on all unlisted dates.
+
 ## Recent update
 
 - Malformed drinks, misspelled fields and out-of-range amounts return HTTP 400. A total update requires an explicit `totalMl`, including when setting it to zero.

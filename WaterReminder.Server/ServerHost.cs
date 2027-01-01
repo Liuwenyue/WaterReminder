@@ -105,6 +105,13 @@ public static class ServerHost
             port = options.Port,
         }));
 
+        app.MapGet("/api/recovery/{date}", (HttpContext context, string date) =>
+            CurrentEngine(context).Recover(date) is { } records ? Results.Ok(records) : Results.BadRequest());
+        app.MapPost("/api/recovery/{date}/{id:guid}", (HttpContext context, string date, Guid id) =>
+            CurrentEngine(context).Recover(date, id) is { } records ? Results.Ok(records)
+                : Results.Conflict(new { error = "记录已恢复、已过期或恢复后总量超出范围，请刷新后检查。" }));
+
+        app.MapGet("/api/delivery", (HttpContext context) => Results.Ok(CurrentEngine(context).Delivery()));
         app.MapGet("/api/status", (HttpContext context) => Results.Ok(CurrentEngine(context).Status()));
         app.MapGet("/api/settings", (HttpContext context) => Results.Ok(CurrentEngine(context).ClientSettings()));
         app.MapPut("/api/settings", async (HttpRequest request) =>
@@ -170,6 +177,13 @@ public static class ServerHost
             var caller = Caller(context);
             var name = caller == Guid.Empty ? "我" : accounts.Overview(caller).Members[0].Name;
             return Results.Ok(engine.SyncSnapshot(caller, name, days ?? 30));
+        });
+
+        app.MapPost("/api/snooze/{minutes:int}", (HttpContext context, int minutes) =>
+        {
+            var engine = CurrentEngine(context);
+            return engine.Snooze(minutes) ? Results.Ok(engine.Status())
+                : Results.BadRequest(new { error = "当前不在提醒时段，或稍后已进入免打扰时间。" });
         });
 
         app.MapPost("/api/drinks", async (HttpRequest request) =>

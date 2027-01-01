@@ -27,6 +27,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private MainWindow? _window;
     private string? _lastAlertId;
     private bool _clickLogsDrink;
+    private DesktopAlertResponse? _balloonAlert;
+    private readonly DrinkOutbox _outbox;
+    private bool _refreshing;
     private DateTime _lastDrinkUtc = DateTime.MinValue;
     private bool _drinkRequestInFlight;
     private int _actionBusy;
@@ -39,6 +42,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _tunnel = tunnel;
         _showEvent = showEvent;
         _api = new ReminderApiClient(config.ServerUrl, config.ApiToken);
+        _outbox = config.Outbox(_api);
         _icon = LoadIcon();
         _tray = new NotifyIcon
         {
@@ -52,6 +56,23 @@ internal sealed class TrayApplicationContext : ApplicationContext
         menu.Items.Add("打开悬浮窗", null, (_, _) => ShowFloating());
         menu.Items.Add("今天状态", null, async (_, _) => await RefreshAsync(announceStatus: true));
         menu.Items.Add("记录一杯", null, async (_, _) => await RunMenuAsync(LogDrinkAsync));
+        var undo = menu.Items.Add("撤销上一杯", null, async (_, _) => await RunMenuAsync(async () =>
+        {
+            var result = await _outbox.UndoAsync(_outbox.LastDrink);
+            ShowBalloon(result.Message, "喝水提醒", false);
+            _window?.PresentDrink(result);
+            await RefreshAsync(false);
+        }));
+        menu.Opening += (_, _) => undo.Enabled = _outbox.CanUndo;
+        var snooze = new ToolStripMenuItem("稍后提醒");
+        foreach (var minutes in new[] { 5, 10, 15 })
+            snooze.DropDownItems.Add($"{minutes} 分钟后", null, async (_, _) => await RunMenuAsync(async () =>
+            {
+                var result = await _api.SnoozeAsync(minutes);
+                ShowBalloon(result.Value?.StatusText ?? result.Error ?? "无法延后提醒", "喝水提醒", false);
+                await RefreshAsync(false);
+            }));
+        menu.Items.Add(snooze);
         menu.Items.Add(new ToolStripSeparator());
         _pause30 = new ToolStripMenuItem("暂停 30 分钟", null, async (_, _) => await RunMenuAsync(() => PauseAsync(TimeSpan.FromMinutes(30))));
         _pauseToday = new ToolStripMenuItem("今日暂停", null, async (_, _) => await RunMenuAsync(() => PauseAsync(null)));
@@ -72,7 +93,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (!_clickLogsDrink) return;
             _clickLogsDrink = false;
-            await LogDrinkAsync();
+            await LogDrinkAsync(_balloonAlert);
         };
 
         _timer = new System.Windows.Forms.Timer { Interval = 20_000 };
@@ -128,7 +149,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         try {
         ClientSettingsResponse? current = null;
-        var now = DateTime.Now;
+        var now = ShanghaiClock.Now();
         var consumed = 0;
         string? error = null;
         try
@@ -215,7 +236,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             return;
         }
 
-        var now = DateTime.Now;
+        var now = ShanghaiClock.Now();
         var status = await _api.GetStatusAsync();
         if (status.Ok && status.Value is not null
             && DateTime.TryParse(status.Value.Now, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
@@ -283,15 +304,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private async Task RefreshAsync(bool announceStatus)
     {
+        if (_refreshing) return;
+        _refreshing = true;
         try
         {
-            if (_tunnel?.Connecting == true && !await SshTunnelManager.PortOpenAsync(LocalPort()).ConfigureAwait(false))
+            if (_tunnel?.Connecting == true && !await SshTunnelManager.PortOpenAsync(LocalPort()))
             {
-                SetTip("连接服务器中…");
+                SetTip(_outbox.Count > 0 ? $"离线 · {_outbox.Count} 条待同步" : "连接服务器中…");
                 return;
             }
 
+            await _outbox.FlushAsync();
+            var before = _outbox.Revision;
             var result = await _api.GetStatusAsync();
+            if (before != _outbox.Revision) return;
             if (!result.Ok || result.Value is null)
             {
                 if (result.StatusCode == 429)
@@ -299,6 +325,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     _timer.Interval = 60_000;
                     SetTip("请求太频繁，稍后再试");
                 }
+                else if (_outbox.Count > 0)
+                    SetTip($"{_outbox.Warning ?? "离线"} · {_outbox.Count} 条待同步");
                 else if (_tunnel?.Enabled == true)
                     SetTip("连接服务器中…");
                 else
@@ -311,7 +339,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _timer.Interval = 20_000;
 
             var status = result.Value;
+            _outbox.Remember(status);
             UpdatePauseMenu(status.RemindersPaused);
+            if (_outbox.Count > 0)
+            {
+                SetTip($"{_outbox.Warning} · {_outbox.Count} 条待同步");
+                return;
+            }
             var tip = !string.IsNullOrWhiteSpace(status.CompactStatusText)
                 ? status.CompactStatusText
                 : status.StatusText;
@@ -327,6 +361,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
             var alert = status.DesktopAlert!;
             _lastAlertId = alert.Id;
+            _balloonAlert = alert;
             ShowBalloon(
                 string.IsNullOrWhiteSpace(alert.Body) ? status.StatusText : alert.Body,
                 string.IsNullOrWhiteSpace(alert.Title) ? "该喝水了" : alert.Title,
@@ -337,30 +372,32 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             SetTip(_tunnel?.Enabled == true ? "连接服务器中…" : "无法连接服务器");
         }
+        finally { _refreshing = false; }
     }
 
     private int LocalPort()
         => _config.Tunnel?.LocalPort is > 0 and < 65536 ? _config.Tunnel.LocalPort : 8787;
 
-    private async Task LogDrinkAsync()
+    private Task LogDrinkAsync() => LogDrinkAsync(null);
+
+    private async Task LogDrinkAsync(DesktopAlertResponse? alert)
     {
         if (_drinkRequestInFlight || DateTime.UtcNow - _lastDrinkUtc < TimeSpan.FromMilliseconds(350)) return;
         _lastDrinkUtc = DateTime.UtcNow;
         _drinkRequestInFlight = true;
         try
         {
-            var result = await _api.LogDesktopDrinkAsync();
-            if (!result.Ok || result.Value is null)
+            var current = _outbox.OfflineStatus() ?? (await _api.GetStatusAsync()).Value;
+            if (current is null)
             {
-                ShowBalloon("没能记下这一杯", "喝水提醒", logsDrink: false);
+                ShowBalloon("首次使用请先连接服务器读取杯量", "喝水提醒", false);
                 return;
             }
-
-            ShowBalloon(
-                string.IsNullOrWhiteSpace(result.Value.Message) ? $"已记 {result.Value.RecordedMl} ml" : result.Value.Message,
-                string.IsNullOrWhiteSpace(result.Value.Title) ? "已记录" : result.Value.Title,
-                logsDrink: false);
-            await RefreshAsync(announceStatus: false);
+            var amount = alert?.SuggestedMl ?? FloatingWidgetView.CurrentCupMl(current);
+            var result = await _outbox.DrinkAsync(amount, alert: alert?.Key);
+            _window?.PresentDrink(result);
+            ShowBalloon(result.Message, result.Saved ? "饮水记录" : "喝水提醒", false);
+            if (_outbox.Count == 0) await RefreshAsync(announceStatus: false);
         }
         catch
         {

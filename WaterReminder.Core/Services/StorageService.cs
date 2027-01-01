@@ -9,10 +9,11 @@ internal sealed class PhoneReplyState
     public string TokenHash { get; init; } = "";
     public string? Cursor { get; set; }
     public Dictionary<string, DateOnly> Sent { get; init; } = [];
+    public Dictionary<string, Guid> AlertKeys { get; init; } = [];
     public Dictionary<string, string> DrinkActions { get; init; } = [];
 }
 
-public sealed class StorageService
+public sealed partial class StorageService
 {
     /// <summary>
     /// How many days of per-day record files are kept. Covers the 366-day history window
@@ -131,9 +132,24 @@ public sealed class StorageService
         {
             if (!IsDayName(day.Date))
                 throw new ArgumentException($"DailyRecord.Date must be yyyy-MM-dd, got '{day.Date}'.", nameof(changes));
-            AtomicWrite(DayPath(day.Date), JsonSerializer.Serialize(day, _options));
+            var path = DayPath(day.Date);
+            // Preserve the last version before deleting any event, including pre-upgrade records.
+            if (File.Exists(path))
+            {
+                var previous = ReadWithBackup<DailyRecord>(path);
+                var kept = day.Events.Select(item => item.Id).ToHashSet();
+                if (previous.Events.Any(item => !kept.Contains(item.Id))) ArchiveDay(previous, day.Date);
+            }
+            AtomicWrite(path, JsonSerializer.Serialize(day, _options));
+            _receipts.Remove(day.Date);
+            try { ArchiveDay(day, day.Date); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _logger.Warning($"Backup deferred for {day.Date}: {error.GetType().Name}");
+            }
         }
         PruneOldRecords();
+        PruneOldRecords(ArchiveDirectory);
     }
 
     private static bool IsDayName(string name)
@@ -204,12 +220,13 @@ public sealed class StorageService
 
     /// <summary>Deletes per-day files (and their backups) older than the retention window.
     /// Runs on save only, never on read, so listing history never scans the disk twice.</summary>
-    private void PruneOldRecords()
+    private void PruneOldRecords(string? directory = null)
     {
-        if (!Directory.Exists(RecordsDirectory)) return;
+        directory ??= RecordsDirectory;
+        if (!Directory.Exists(directory)) return;
         // Keep the most recent MaxRecordDays days, today included.
         var oldestKept = DateOnly.FromDateTime(DateTime.Now).AddDays(-(MaxRecordDays - 1));
-        foreach (var path in Directory.EnumerateFiles(RecordsDirectory, "*.json"))
+        foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
         {
             var name = Path.GetFileNameWithoutExtension(path);
             if (!DateOnly.TryParseExact(name, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)

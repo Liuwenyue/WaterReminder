@@ -304,6 +304,32 @@ public sealed class FamilySyncTests
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Clone();
     }
 
+    [Fact]
+    public async Task DesktopApiScopesRecoveryAndNudgeToAuthorizedLedger()
+    {
+        using var files = new TestFiles();
+        await using var host = await Host.Start(files.Path);
+        var url = host.Owner.BaseAddress!.AbsoluteUri;
+        using var ownerApi = new ReminderApiClient(url, OwnerCode);
+        var family = await AddMember(host.Owner, "成员");
+        using var other = new ReminderApiClient(url, family.AccessCode);
+        var today = ShanghaiClock.Now().ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var operation = Operation(today, "drink", 320);
+        Assert.True((await ownerApi.SyncAsync(operation)).Ok);
+        Assert.True((await ownerApi.SyncAsync(operation)).Value!.Results.Single().Duplicate);
+        Assert.True((await ownerApi.DeleteRecordAsync(operation.Id)).Ok);
+        Assert.Equal(operation.Id, Assert.Single((await ownerApi.DeletedAsync(today)).Value!.Events).Id);
+        Assert.Empty((await other.DeletedAsync(today)).Value!.Events);
+        Assert.Equal(409, (await other.RestoreAsync(today, operation.Id)).StatusCode);
+        Assert.Equal(320, (await ownerApi.RestoreAsync(today, operation.Id)).Value!.ConsumedMl);
+        Assert.Equal(409, (await ownerApi.RestoreAsync(today, operation.Id)).StatusCode);
+        Assert.Equal(403, (await other.NudgeAsync(family.Member.Id)).StatusCode);
+        Assert.Equal("skipped", (await ownerApi.NudgeAsync(family.Member.Id)).Value!.State);
+        Assert.Equal(400, (await ownerApi.SnoozeAsync(999)).StatusCode);
+        Assert.Equal("none", (await ownerApi.DeliveryAsync()).Value!.State);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.Anonymous.GetAsync($"api/recovery/{today}")).StatusCode);
+    }
+
     private static async Task<FamilyInvitation> AddMember(HttpClient client, string name)
     {
         using var response = await client.PostAsJsonAsync("api/family", new AddFamilyMember(name, null));

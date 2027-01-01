@@ -16,6 +16,13 @@ internal static class FamilyRoutes
             if (ServerHost.Caller(context) != Guid.Empty) return Results.StatusCode(403);
             return Results.Ok(accounts.Progress());
         });
+        app.MapPost("/api/family/{id:guid}/nudge", async (HttpContext context, FamilyAccounts accounts, Guid id) =>
+        {
+            if (ServerHost.Caller(context) != Guid.Empty) return Results.StatusCode(403);
+            if (id == Guid.Empty || !accounts.OwnerCanAccess(id) || accounts.Find(id) is not { } engine)
+                return Results.NotFound();
+            return Results.Ok(await engine.NudgeAsync(context.RequestAborted));
+        });
         app.MapPost("/api/family/{id:guid}/push-test", async (HttpContext context, FamilyAccounts accounts, Guid id) =>
         {
             if (ServerHost.Caller(context) != Guid.Empty) return Results.StatusCode(403);

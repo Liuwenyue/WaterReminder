@@ -41,6 +41,10 @@ public sealed class StatusResponse
 {
     public DateTimeOffset? PauseUntil { get; set; }
     public string Date { get; set; } = "";
+    public DateTime? LastDrinkAt { get; set; }
+    public int CurrentCupMl { get; set; }
+    public bool[]? WeeklyDays { get; set; }
+    public bool ChinaHolidays { get; set; }
     public string TimeZone { get; set; } = Services.ShanghaiClock.Id;
     public string Now { get; set; } = "";
     public int ConsumedMl { get; set; }
@@ -68,6 +72,7 @@ public sealed class StatusResponse
 
 public sealed class DesktopAlertResponse
 {
+    public Guid? Key { get; set; }
     public string Id { get; set; } = "";
     public string Title { get; set; } = "";
     public string Body { get; set; } = "";
@@ -92,6 +97,7 @@ public sealed class ClientSettingsResponse
     public int MinReminderGapMinutes { get; set; }
     public bool MobilePushEnabled { get; set; }
     public PhoneDeliveryMode PhoneMode { get; set; }
+    public bool? ChinaHolidays { get; set; }
     public bool[] ActiveDays { get; set; } = [];
     public bool RemindersPaused { get; set; }
     public string? PauseUntil { get; set; }
@@ -198,6 +204,7 @@ public sealed class SettingsUpdate
     public int MinReminderGapMinutes { get; set; }
     public bool MobilePushEnabled { get; set; }
     public PhoneDeliveryMode? PhoneMode { get; set; }
+    public bool? ChinaHolidays { get; set; }
     public bool[] ActiveDays { get; set; } = [];
     public bool RemindersPaused { get; set; }
     public string? PauseUntil { get; set; }

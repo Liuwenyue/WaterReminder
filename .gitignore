@@ -46,4 +46,10 @@ client.json
 /data/
 WaterReminder.Server/data/
 *.token
+# Private ledger archives and offline state
+backups/
+pending.json
+pending.json.status
+rejected-*.json
+delivery.json
 

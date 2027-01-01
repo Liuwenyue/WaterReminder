@@ -38,6 +38,8 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
     private readonly CancellationTokenSource _retirement = new();
     private PhoneReplyState? _phoneReplies;
     private DesktopAlert? _pendingDesktop;
+    private string? _cancelledDesktopId;
+    private Guid? _sendingKey;
 
     private sealed class DesktopAlert
     {
@@ -69,20 +71,33 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         {
             if (_retired) return;
             var now = RefreshLocked();
-            var plan = _progress.Plan();
+            BackupDaily(now);
+            var plan = PlannedReminder(now);
             var due = plan.SuggestedMl > 0 && plan.NextReminder is { } next && next <= now;
             if (!due) return;
 
             var desktop = WaterCalculator.ShouldShowDesktop(_settings, now);
-            if (desktop) StageDesktopLocked(plan, now);
 
             var pushWindow = WaterCalculator.ShouldSendMobilePush(_settings, now);
             var channels = ReminderRouting.Choose(_settings.MobilePushEnabled, _push.IsConfigured);
+            if (!desktop && (!pushWindow || channels == PhoneChannel.None)) return;
+            var day = _progress.Today;
+            if (day.AlertKey is null || day.AlertAt is not { } alertAt || now - alertAt > DesktopAlertLifetime ||
+                day.AlertDue != plan.NextReminder || day.AlertAmountMl != plan.SuggestedMl)
+            {
+                day.AlertKey = Guid.NewGuid();
+                day.AlertDue = plan.NextReminder;
+                day.AlertAt = now;
+                day.AlertAmountMl = plan.SuggestedMl;
+                _storage.SaveDailyRecord(day);
+            }
+            if (desktop) StageDesktopLocked(plan, now);
             if (pushWindow && channels != PhoneChannel.None)
             {
                 if (!MobilePushDeliveryPolicy.ShouldAttempt(now, _pushNextAttempt, _pushInFlight))
                     return;
                 _pushInFlight = true;
+                _sendingKey = day.AlertKey;
                 var push = BuildPushLocked(plan, now);
                 outbound = new OutboundPush(push, now);
             }
@@ -100,6 +115,14 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             if (_retired) return;
             _pushInFlight = false;
             _progress.Reload();
+            var sentKey = _sendingKey;
+            _sendingKey = null;
+            SaveDelivery(published, outbound.Value.At);
+            if (_progress.Today.AlertKey != sentKey)
+            {
+                if (published) _push.RetractRemindersBestEffort();
+                return;
+            }
             if (DateOnly.FromDateTime(_clock()) != DateOnly.FromDateTime(outbound.Value.At)) return;
             var outcome = MobilePushDeliveryPolicy.AfterPublish(published, outbound.Value.At);
             if (outcome.MarkReminded) _progress.MarkReminded(outbound.Value.At);
@@ -143,6 +166,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             MobilePushEnabled = _settings.MobilePushEnabled,
             PushWardConfigured = _push.IsConfigured,
             PhoneMode = _settings.PhoneMode,
+            ChinaHolidays = _settings.ChinaHolidays,
             ActiveDays = (bool[])_settings.ActiveDays.Clone(),
         };
         response.Revision = Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(response)));
@@ -165,7 +189,8 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
                 amount = amountMl.Value;
             else
                 amount = WaterCalculator.CurrentCupMl(_settings, now);
-            recorded = _progress.Drink(amount, src);
+            recorded = _progress.Drink(amount, src, allowOverGoal: true);
+            if (recorded != 0) ClearDesktop();
         }
         if (recorded != 0) _push.RetractRemindersBestEffort();
         return recorded;
@@ -234,6 +259,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             var delta = _progress.Correct(total);
             error = null;
             changed = delta != 0;
+            if (changed) ClearDesktop();
             result = new SetTotalResponse
             {
                 DeltaMl = delta,
@@ -257,12 +283,18 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         {
             EnsureActiveLocked();
             RefreshLocked();
-            if (_progress.Today.Events.All(x => x.Id != id))
+            var target = _progress.Today.Events.FirstOrDefault(x => x.Id == id);
+            if (target is null)
             {
                 error = "找不到这条记录。";
                 return false;
             }
-            _progress.EditEvent(id, amountMl);
+            if (_progress.Today.Events.Sum(e => (long)e.AmountMl) - target.AmountMl + amountMl > WaterCalculator.MaxDailyTotalMl)
+            {
+                error = $"每日总量最多 {WaterCalculator.MaxDailyTotalMl:N0} ml。";
+                return false;
+            }
+            InvalidateIfChanged(_progress.EditEvent(id, amountMl));
             error = null;
             return true;
         }
@@ -274,7 +306,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         {
             EnsureActiveLocked();
             RefreshLocked();
-            return _progress.DeleteEvent(id);
+            return InvalidateIfChanged(_progress.DeleteEvent(id));
         }
     }
 
@@ -284,7 +316,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         {
             EnsureActiveLocked();
             RefreshLocked();
-            return _progress.ClearToday();
+            return InvalidateIfChanged(_progress.ClearToday());
         }
     }
 
@@ -295,7 +327,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             EnsureActiveLocked();
             var now = RefreshLocked();
             if (DateOnly.FromDateTime(now) != expectedDate) return null;
-            _progress.ClearLoadedDay();
+            InvalidateIfChanged(_progress.ClearLoadedDay());
             return MapRecords(_progress.Today, editable: true);
         }
     }
@@ -331,7 +363,9 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             EnsureActiveLocked();
             var now = RefreshLocked();
             var amount = WaterCalculator.CurrentCupMl(_settings, now);
-            return _progress.Drink(amount, PushWardMessageBuilder.RecordSource);
+            var recorded = _progress.Drink(amount, PushWardMessageBuilder.RecordSource);
+            InvalidateIfChanged(recorded > 0);
+            return recorded;
         }
     }
 
@@ -371,9 +405,12 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             var cutoff = day.AddDays(-30);
             var sent = state.Sent.Where(entry => entry.Value >= cutoff).ToDictionary();
             sent[notificationId] = day;
+            var keys = state.AlertKeys.Where(entry => sent.ContainsKey(entry.Key)).ToDictionary();
+            if (_sendingKey is { } key) keys[notificationId] = key;
+            else keys.Remove(notificationId);
             var actions = state.DrinkActions.Where(entry => sent.ContainsKey(entry.Key)).ToDictionary();
             if (drinkActionId is not null) actions[notificationId] = drinkActionId;
-            SaveRepliesLocked(new PhoneReplyState { TokenHash = state.TokenHash, Cursor = state.Cursor ?? cursor, Sent = sent, DrinkActions = actions });
+            SaveRepliesLocked(new PhoneReplyState { TokenHash = state.TokenHash, Cursor = state.Cursor ?? cursor, Sent = sent, DrinkActions = actions, AlertKeys = keys });
         }
     }
 
@@ -392,11 +429,15 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             var now = RefreshLocked();
             var sent = new Dictionary<string, DateOnly>(state.Sent);
             var actions = new Dictionary<string, string>(state.DrinkActions);
+            var keys = new Dictionary<string, Guid>(state.AlertKeys);
             foreach (var answer in batch.Items)
             {
                 if (!sent.Remove(answer.NotificationId, out var day)) continue;
                 actions.Remove(answer.NotificationId, out var expectedAction);
-                var message = ApplyPhoneReplyLocked(now, day, state.TokenHash, answer, expectedAction);
+                var stale = keys.Remove(answer.NotificationId, out var key) && key != _progress.Today.AlertKey;
+                var message = stale && answer.ActionId.StartsWith("drink", StringComparison.Ordinal)
+                    ? "这条提醒已处理或过期，未重复记账。"
+                    : ApplyPhoneReplyLocked(now, day, state.TokenHash, answer, expectedAction);
                 if (message is not null)
                 {
                     var confirmation = PushWardMessageBuilder.BuildConfirmation(token, 0, now);
@@ -407,7 +448,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
                     } }, _retirement.Token);
                 }
             }
-            SaveRepliesLocked(new PhoneReplyState { TokenHash = state.TokenHash, Cursor = batch.Cursor, Sent = sent, DrinkActions = actions });
+            SaveRepliesLocked(new PhoneReplyState { TokenHash = state.TokenHash, Cursor = batch.Cursor, Sent = sent, DrinkActions = actions, AlertKeys = keys });
             return true;
         }
     }
@@ -439,6 +480,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         var receipt = $"{tokenHash}:{answer.NotificationId}";
         var delta = _progress.ApplyPhoneReply(now, receipt, total, cup);
         if (delta is null) return null;
+        ClearDesktop();
         _push.RetractRemindersBestEffort();
         if (total is { } amount) return $"今日已喝总量为 {amount} ml";
         return delta > 0 ? $"已记 {delta} ml" : "今日已达到饮水目标。";
@@ -491,6 +533,13 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             }
             _progress.SaveGoalSnapshot(_settings.DailyGoalMl);
             _progress.SettingsChanged();
+            if (_settings.RemindersPaused || _progress.Today.AlertKey.HasValue)
+            {
+                _progress.Today.CancelAlert();
+                _storage.SaveDailyRecord(_progress.Today);
+                ClearDesktop();
+                _push.RetractRemindersBestEffort();
+            }
             if (tokenChanged) _push.Stop();
             EnsureAnswerLoopLocked();
             return true;
@@ -528,7 +577,9 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         lock (_gate)
         {
             EnsureActiveLocked();
-            if (_pendingDesktop is null || string.IsNullOrWhiteSpace(id)) return false;
+            if (string.IsNullOrWhiteSpace(id)) return false;
+            RefreshLocked();
+            if (_pendingDesktop is null) return id == _cancelledDesktopId;
             if (!string.Equals(_pendingDesktop.Id, id.Trim(), StringComparison.Ordinal)) return false;
             _pendingDesktop = null;
             _progress.MarkReminded(_clock());
@@ -605,6 +656,8 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         }
         EnsureAnswerLoopLocked();
         var show = WaterCalculator.ShouldShowDesktop(_settings, now);
+        if (_pendingDesktop is { } pending && _progress.Today.AlertKey?.ToString("N") != pending.Id)
+            ClearDesktop();
         if (_pendingDesktop is { } alert && (!show || now - alert.At > DesktopAlertLifetime))
         {
             _pendingDesktop = null;
@@ -652,11 +705,11 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
     private PushWardMessage BuildPushLocked(ReminderPlan plan, DateTime now)
         => PushWardMessageBuilder.BuildReminder(_settings.PushWardApiToken,
             plan.SuggestedMl, _progress.Today.ConsumedMl, _settings.DailyGoalMl, now,
-            WaterCalculator.CurrentCupMl(_settings, now));
+            plan.SuggestedMl);
 
     private void StageDesktopLocked(ReminderPlan plan, DateTime now)
     {
-        var id = plan.NextReminder!.Value.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+        var id = _progress.Today.AlertKey!.Value.ToString("N");
         if (_pendingDesktop?.Id == id) return;
         var consumed = _progress.Today.ConsumedMl;
         _pendingDesktop = new DesktopAlert
@@ -671,12 +724,16 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
 
     private StatusResponse BuildStatusLocked(DateTime now)
     {
-        var plan = _progress.Plan();
+        var plan = PlannedReminder(now);
         var phase = WaterCalculator.PhaseAt(_settings, now);
         var show = WaterCalculator.ShouldShowDesktop(_settings, now);
         return new StatusResponse
         {
             Date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            LastDrinkAt = _progress.Today.Events.Where(e => e.AmountMl > 0 && e.Source != "adjust").Max(e => (DateTime?)e.At),
+            CurrentCupMl = WaterCalculator.CurrentCupMl(_settings, now),
+            WeeklyDays = (bool[])_settings.ActiveDays.Clone(),
+            ChinaHolidays = _settings.ChinaHolidays,
             TimeZone = ShanghaiClock.Id,
             Now = now.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture),
             ConsumedMl = _progress.Today.ConsumedMl,
@@ -702,6 +759,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
             DesktopAlert = show && _pendingDesktop is { } alert
                 ? new DesktopAlertResponse
                 {
+                    Key = _progress.Today.AlertKey,
                     Id = alert.Id,
                     Title = alert.Title,
                     Body = alert.Body,
@@ -727,6 +785,7 @@ public sealed partial class ReminderEngine : IDisposable, IPushWardReplies
         to.NoDrinkBeforeEndMinutes = from.NoDrinkBeforeEndMinutes;
         to.MinReminderGapMinutes = from.MinReminderGapMinutes;
         to.QuietStart = from.QuietStart;
+        to.ChinaHolidays = from.ChinaHolidays;
         to.ActiveDays = from.ActiveDays is { Length: 7 } days ? (bool[])days.Clone() : [true, true, true, true, true, false, false];
         to.MobilePushEnabled = from.MobilePushEnabled;
         to.PhoneMode = from.PhoneMode;

@@ -129,6 +129,7 @@ public static class FloatingWidgetView
     /// <summary>Same cup rule as the old window: work cup between work start and work end, otherwise the home cup.</summary>
     public static int CurrentCupMl(StatusResponse status)
     {
+        if (status.CurrentCupMl > 0) return status.CurrentCupMl;
         if (!DateTime.TryParse(status.Now, CultureInfo.InvariantCulture, DateTimeStyles.None, out var now))
             return status.WorkCupMl;
         if (!SettingsEditor.TryParseClock(status.WorkStart, out var start) || !SettingsEditor.TryParseClock(status.WorkEnd, out var end))

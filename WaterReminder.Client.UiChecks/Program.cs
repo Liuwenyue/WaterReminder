@@ -43,7 +43,8 @@ internal static class Program
             var configType = assembly.GetType("WaterReminder.Client.ClientConfig")!;
             File.WriteAllText(configFile, """{"serverUrl":"http://localhost/","apiToken":"ui-test-only"}""");
             var config = configType.GetMethod("Load")!.Invoke(null, new object[] { configFile })!;
-            using var http = new HttpClient(new OfflineHandler());
+            var offline = new OfflineHandler();
+            using var http = new HttpClient(offline);
             using var api = new ReminderApiClient("http://localhost/", "ui-test-only", http);
             var type = assembly.GetType("WaterReminder.Client.MainWindow")!;
             Window Create(object settings)
@@ -57,6 +58,16 @@ internal static class Program
             window = Create(config);
             window.Show();
             Pump(200);
+            offline.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var refresh = type.GetMethod("RefreshAsync", Flags)!;
+            var slow = (Task)refresh.Invoke(window, new object[] { false })!;
+            var ticks = offline.Calls;
+            refresh.Invoke(window, new object[] { true });
+            Check(offline.Calls == ticks && !slow.IsCompleted, "timer waits for slow status request");
+            offline.Hold.SetResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            offline.Hold = null;
+            Pump(200);
+            Check(slow.IsCompletedSuccessfully, "slow status request completes");
             var amountText = (TextBlock)window.FindName("AmountText");
             var goalText = (TextBlock)window.FindName("GoalText");
             var percentText = (TextBlock)window.FindName("PercentText");
@@ -64,6 +75,12 @@ internal static class Program
             goalText.Text = "/ 3,000 ml";
             percentText.Text = "37%";
             window.UpdateLayout();
+            foreach (var name in new[] { "DrinkButton", "MiniDrink" })
+            {
+                var button = (Button)window.FindName(name);
+                Check(button.ContextMenu?.Items.Count == 4, name + " has quick serving sizes");
+            }
+            Check(((Button)window.FindName("PauseButton")).ContextMenu?.Items.Count >= 6, "pause and snooze choices");
             AssertTextFits(amountText, "expanded amount");
             AssertTextFits(goalText, "expanded goal");
             AssertInside(window, percentText, "expanded percent");
@@ -221,6 +238,9 @@ internal static class Program
             {
                 Pump(250);
                 AssertCentered(history, areas, "records dialog");
+                foreach (var name in new[] { "BackfillButton", "RecoveryButton", "ExportButton" })
+                    AssertInside(history, (FrameworkElement)history.FindName(name), name);
+                Check(((TextBlock)history.FindName("StatsText")).Text.Contains("30"), "rolling stats available");
                 var memberPicker = (ComboBox)history.FindName("MemberPicker");
                 var historyPicker = (ComboBox)history.FindName("HistoryPicker");
                 var clear = (Button)history.FindName("ClearButton");
@@ -414,6 +434,7 @@ internal static class Program
             var shown = box?.Text ?? "";
             Check(box is not null && TextFits(box), name + " shows '" + shown + "' in full");
         }
+        AssertInside(dialog, (FrameworkElement)dialog.FindName("HolidayBox"), "holiday switch");
         foreach (var name in new[] { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" })
         {
             var chip = (FrameworkElement)dialog.FindName(name);
@@ -618,7 +639,12 @@ internal static class Program
 
     sealed class OfflineHandler : HttpMessageHandler
     {
+        public int Calls;
+        public TaskCompletionSource<HttpResponseMessage>? Hold;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        {
+            Calls++;
+            return Hold?.Task ?? Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
     }
 }
